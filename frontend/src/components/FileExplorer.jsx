@@ -41,7 +41,7 @@ export default function FileExplorer({ fileAnalyses }) {
           ))}
           {skipped.length > 0 && (
             <div className="mt-4 pt-4 border-t border-slate-100">
-              <p className="text-xs font-medium text-slate-500 mb-2">Skipped ({skipped.length})</p>
+              <p className="text-xs font-medium text-slate-500 mb-2">Not scanned ({skipped.length})</p>
               {skipped.map((fa, idx) => (
                 <div key={`skip-${idx}`} className="flex items-center gap-2 px-3 py-2 text-xs text-slate-400">
                   <FileCode size={14} />
@@ -111,7 +111,7 @@ function FileDetail({ file }) {
       </div>
 
       <div className="bg-slate-50 rounded-lg p-4 mb-4">
-        <p className="text-sm text-slate-700">{file.summary}</p>
+        <p className="text-sm text-slate-700">{file.summary || file.skip_reason || 'Checked with static rules.'}</p>
       </div>
 
       {issues.length > 0 && (

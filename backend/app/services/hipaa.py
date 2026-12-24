@@ -3,6 +3,7 @@ from pathlib import Path
 
 from app.core.models import SEVERITY_ORDER, HipaaChecklistItem, Issue, Severity
 from app.services.scanner_common import scan_rules
+from app.services.sql_pattern import SQL_STRING_BUILDING_PATTERN
 
 # (name, pattern, severity, hipaa_ref, recommendation)
 # All patterns use single-quote raw strings to safely contain double-quote characters.
@@ -30,7 +31,7 @@ HIPAA_PATTERNS = [
     ),
     (
         "Potential SQL Injection",
-        r'(?i)(cursor\.execute|\.execute)\s*\(\s*["\'].*?(SELECT|INSERT|UPDATE|DELETE).*?(%s|%d|\+\s*\w)',
+        SQL_STRING_BUILDING_PATTERN,
         Severity.HIGH,
         "§164.312(a)(1) — Access Control",
         "Use parameterized queries. SQL injection on a patient database constitutes unauthorized ePHI access.",
@@ -197,7 +198,7 @@ def build_hipaa_checklist(all_issues: list[Issue]) -> list[HipaaChecklistItem]:
             title=item["title"],
             description=item["description"],
             findings_count=len(relevant),
-            status="fail" if relevant else "pass",
+            status="fail" if relevant else "no_findings",
             worst_severity=SEVERITY_ORDER[worst_idx] if worst_idx >= 0 else None,
         ))
     return checklist

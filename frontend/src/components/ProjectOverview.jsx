@@ -80,6 +80,10 @@ export default function ProjectOverview({ report }) {
                 </div>
               ))}
             </div>
+          ) : report.coverage?.ai.architecture_status !== 'completed' ? (
+            <p className="text-slate-500 text-center py-8">
+              Not checked. Project-level issues come from the AI architecture review, which did not {report.coverage?.ai.requested ? 'complete' : 'run'} in this scan.
+            </p>
           ) : (
             <div className="flex items-center gap-2 text-green-600 py-8 justify-center">
               <CheckCircle size={20} />

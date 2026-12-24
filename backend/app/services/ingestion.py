@@ -1,6 +1,6 @@
 """Repository ingestion: GitHub clone and local path handling."""
+import base64
 import os
-import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -9,40 +9,73 @@ from urllib.parse import urlparse
 from git import Repo
 
 
-def extract_repo_info(github_url: str) -> tuple:
-    patterns = [
-        r"github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$",
-        r"github\.com/([^/]+)/([^/]+?)(?:\.git)?/?.*"
-    ]
-    for pattern in patterns:
-        match = re.search(pattern, github_url)
-        if match:
-            return match.group(1), match.group(2).replace(".git", "")
-    return None, None
+class IngestionError(ValueError):
+    """The source cannot be scanned. The message is safe to show to the caller."""
 
 
-def normalize_github_url(github_url: str) -> str:
-    github_url = github_url.strip().rstrip("/")
-    if not github_url.endswith(".git"):
-        github_url += ".git"
-    return github_url
+def is_remote(source: str) -> bool:
+    return "://" in source
 
 
-def clone_github_repo(github_url: str, pat: str | None = None) -> str:
-    github_url = normalize_github_url(github_url)
-    if pat:
-        parsed = urlparse(github_url)
-        auth_url = f"https://{pat}@{parsed.netloc}{parsed.path}"
-        clone_url = auth_url
-    else:
-        clone_url = github_url
-    temp_dir = tempfile.mkdtemp(prefix="codegate_gh_")
+def _hosts(value: str) -> set[str]:
+    return {h.strip().lower() for h in value.split(",") if h.strip()}
+
+
+def normalize_repo_url(url: str) -> str:
+    """Return a clean https clone URL, or raise if the URL is not allowed."""
+    from app.core.config import settings
+
     try:
-        Repo.clone_from(clone_url, temp_dir, depth=1, single_branch=True)
+        parsed = urlparse(url.strip())
+        host, port = (parsed.hostname or "").lower(), parsed.port
+    except ValueError:
+        raise IngestionError("The repository URL is not valid.") from None
+    if parsed.scheme != "https":
+        raise IngestionError("Repository URLs must start with https://.")
+    if parsed.username is not None or parsed.password is not None:
+        raise IngestionError("Remove the user name or token from the URL and use the token field instead.")
+    netloc = f"{host}:{port}" if port else host
+    if netloc not in _hosts(settings.allowed_git_hosts):
+        raise IngestionError(f"Cloning from '{netloc}' is not allowed. Add it to ALLOWED_GIT_HOSTS to allow it.")
+    path = parsed.path.rstrip("/")
+    if not path:
+        raise IngestionError("The repository URL has no repository path.")
+    return f"https://{netloc}{path if path.endswith('.git') else path + '.git'}"
+
+
+def _clone_env(clone_url: str, pat: str | None) -> dict[str, str]:
+    """Environment for git: no prompts, and the token only for its own host.
+
+    The token goes in a header scoped to one host instead of in the URL, so it
+    does not appear in git's output, the process list or the clone's config.
+    """
+    from app.core.config import settings
+
+    env = {"GIT_TERMINAL_PROMPT": "0"}
+    netloc = urlparse(clone_url).netloc
+    if pat and netloc in _hosts(settings.github_token_hosts):
+        credentials = base64.b64encode(f"x-access-token:{pat}".encode()).decode()
+        index = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+        env |= {
+            "GIT_CONFIG_COUNT": str(index + 1),
+            f"GIT_CONFIG_KEY_{index}": f"http.https://{netloc}/.extraHeader",
+            f"GIT_CONFIG_VALUE_{index}": f"Authorization: Basic {credentials}",
+        }
+    return env
+
+
+def clone_repo(url: str, pat: str | None = None) -> str:
+    clone_url = normalize_repo_url(url)
+    temp_dir = tempfile.mkdtemp(prefix="clarix_")
+    try:
+        Repo.clone_from(clone_url, temp_dir, depth=1, single_branch=True, env=_clone_env(clone_url, pat))
         return temp_dir
     except Exception as e:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise Exception(f"Failed to clone repository: {e}")
+        print(f"[ingestion] clone failed: {type(e).__name__} status={getattr(e, 'status', None)}", flush=True)
+        raise IngestionError(
+            "The repository could not be cloned. Check the URL, and for a private repository check the token."
+        ) from None
 
 
 def cleanup_clone(path: str | None):
@@ -52,16 +85,16 @@ def cleanup_clone(path: str | None):
 
 def validate_local_path(path: str) -> str:
     resolved = Path(path).resolve()
-    if not resolved.exists():
-        raise ValueError(f"Path does not exist: {resolved}")
-    if not resolved.is_dir():
-        raise ValueError(f"Path is not a directory: {resolved}")
-    # Enforce allowlist when ALLOWED_LOCAL_PATHS is configured.
+    # Enforce allowlist first, so that a refused caller cannot probe which paths exist.
     from app.core.config import settings
     if settings.allowed_local_paths:
         allowed = [Path(p.strip()).resolve() for p in settings.allowed_local_paths.split(",") if p.strip()]
         if not any(resolved == base or resolved.is_relative_to(base) for base in allowed):
-            raise ValueError(f"Path '{resolved}' is outside the configured allowed directories.")
+            raise IngestionError(f"Path '{resolved}' is outside the configured allowed directories.")
+    if not resolved.exists():
+        raise IngestionError(f"Path does not exist: {resolved}")
+    if not resolved.is_dir():
+        raise IngestionError(f"Path is not a directory: {resolved}")
     return str(resolved)
 
 
@@ -80,11 +113,10 @@ class RepoIngestor:
         self.repo_name = None
 
     def ingest(self, source: str) -> tuple:
-        if source.startswith("http://") or source.startswith("https://"):
+        if is_remote(source):
             self.source_type = "github"
-            owner, repo = extract_repo_info(source)
-            self.repo_name = f"{owner}/{repo}" if owner and repo else "unknown_repo"
-            self.temp_clone_path = clone_github_repo(source, self.github_pat)
+            self.repo_name = urlparse(source.strip()).path.strip("/").removesuffix(".git") or "unknown_repo"
+            self.temp_clone_path = clone_repo(source, self.github_pat)
             repo_path = self.temp_clone_path
         else:
             self.source_type = "local"

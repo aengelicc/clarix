@@ -6,6 +6,9 @@ from typing import Any
 
 from app.services.framework_prompts import get_framework_block
 
+# How many file summaries the architecture review reads.
+SYNTHESIS_FILE_LIMIT = 30
+
 
 class LLMClient:
     # Union type — the SDK client objects don't share a useful base, and we
@@ -144,6 +147,7 @@ If no issues are found, return {"issues": [], "summary": "No significant issues 
             return {
                 "issues": [],
                 "summary": "[Parse Error] LLM response could not be parsed.",
+                "_failed": True,
                 "_raw": response_text[:200]
             }
         return parsed
@@ -193,7 +197,7 @@ Return ONLY JSON:
 Risk score: 0-100 where 0 = pristine, 100 = critical issues blocking deployment."""
 
         context = "## File Summaries\n\n"
-        for fs in file_summaries[:30]:
+        for fs in file_summaries[:SYNTHESIS_FILE_LIMIT]:
             context += f"### {fs['file_path']} ({fs['language']})\n"
             context += f"Summary: {fs['summary']}\n"
             context += f"Issues found: {len(fs.get('issues', []))}\n\n"
@@ -209,8 +213,8 @@ Risk score: 0-100 where 0 = pristine, 100 = critical issues blocking deployment.
         if parsed is None:
             return {
                 "project_level_issues": [],
-                "overall_assessment": "Failed to generate project-level assessment due to response parsing error.",
-                "overall_risk_score": 50,
+                "overall_assessment": "",
+                "_failed": True,
                 "_raw": response_text
             }
         return parsed
@@ -273,12 +277,12 @@ Focus on real, actionable issues. Do not pad with minor style nits."""
         response_text = self._call_llm(system_prompt, user_prompt, max_tokens=16384)
         parsed = self._extract_json(response_text)
         if parsed is None:
-            print(f"[analyze_bundle] parse failed. Raw response (first 1000 chars):\n{response_text[:1000]}", flush=True)
+            print("[analyze_bundle] response could not be parsed", flush=True)
             return {
                 "issues": [],
                 "project_level_issues": [],
-                "overall_assessment": "[Parse Error] Bundle analysis response could not be parsed.",
-                "overall_risk_score": 50,
+                "overall_assessment": "",
+                "_failed": True,
                 "_raw": response_text[:1000],
             }
         return parsed
@@ -299,7 +303,7 @@ Focus on real, actionable issues. Do not pad with minor style nits."""
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_prompt}]
             )
-            response_text = message.content[0].text
+            response_text = "".join(b.text for b in message.content if hasattr(b, "text"))
         else:
             response = self.client.chat.completions.create(  # type: ignore[attr-defined]
                 model=self.model,
@@ -310,7 +314,10 @@ Focus on real, actionable issues. Do not pad with minor style nits."""
                 temperature=0.2,
                 max_tokens=max_tokens
             )
-            response_text = response.choices[0].message.content
+            response_text = response.choices[0].message.content or ""
 
+        # A cut-off or malformed reply must not be served again for a week.
+        if self._extract_json(response_text) is None:
+            return response_text
         llm_cache.set(self.provider, self.model, system_prompt, user_prompt, max_tokens, response_text)
         return response_text

@@ -247,13 +247,20 @@ def _resolve_js_import(repo_path: Path, importing_file: Path, spec: str) -> Path
 def resolve_import(
     repo_path: Path, importing_file: Path, spec: str, language: str
 ) -> Path | None:
-    """Resolve an import specifier to a file under repo_path, or None."""
+    """Resolve an import specifier to a file under repo_path, or None.
+
+    The scanned repository is untrusted, so an import such as ``../../secret``
+    or a link that leads outside the repository resolves to None.
+    """
     lang = (language or "").lower()
+    target = None
     if lang in {"python", "py"}:
-        return _resolve_python_import(repo_path, importing_file, spec)
-    if lang in {"javascript", "typescript", "js", "ts", "jsx", "tsx"}:
-        return _resolve_js_import(repo_path, importing_file, spec)
-    return None
+        target = _resolve_python_import(repo_path, importing_file, spec)
+    elif lang in {"javascript", "typescript", "js", "ts", "jsx", "tsx"}:
+        target = _resolve_js_import(repo_path, importing_file, spec)
+    if target is None or not target.resolve().is_relative_to(repo_path.resolve()):
+        return None
+    return target
 
 
 # ---------------------------------------------------------------------------

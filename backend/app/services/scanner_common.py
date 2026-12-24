@@ -13,13 +13,64 @@ gdpr/soc2/owasp/cis) are exposed as parameters.
 """
 from __future__ import annotations
 
-import re
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
+
+import regex
 
 from app.core.models import Category, Issue
 from app.services import rules_store
 
 # Comment prefixes that mark a line as documentation rather than live code.
 COMMENT_PREFIXES: tuple = ("#", "//", "*", "<!--")
+
+
+# Longest one search may run, and longest one file may take across all rules.
+# Rules can be user-supplied, and even a sound rule can be slow on a minified
+# line, so every search is bounded. `regex` supports timeouts; `re` does not.
+SEARCH_TIMEOUT_SECONDS = 1.0
+FILE_TIMEOUT_SECONDS = 30.0
+
+# Detected languages that a rule written for another language also covers.
+_LANGUAGE_PARENT = {
+    "React JSX": "JavaScript",
+    "React TSX": "TypeScript",
+    "Bash": "Shell",
+}
+
+
+class FileScanStatus:
+    """Which rules could not finish on the file being scanned."""
+
+    def __init__(self) -> None:
+        self.deadline = time.monotonic() + FILE_TIMEOUT_SECONDS
+        self.unfinished_rules: list[str] = []
+
+
+_file_status: ContextVar[FileScanStatus | None] = ContextVar("clarix_file_status", default=None)
+
+
+@contextmanager
+def track_file_scan() -> Iterator[FileScanStatus]:
+    """Collect unfinished rules from every scan_rules call made in this block."""
+    status = FileScanStatus()
+    token = _file_status.set(status)
+    try:
+        yield status
+    finally:
+        _file_status.reset(token)
+
+
+@lru_cache(maxsize=2048)
+def _compile(pattern: str, multiline: bool) -> regex.Pattern:
+    return regex.compile(pattern, regex.MULTILINE | regex.DOTALL if multiline else 0)
+
+
+def _rule_applies(rule_language: str, file_language: str) -> bool:
+    return rule_language in ("*", file_language, _LANGUAGE_PARENT.get(file_language))
 
 
 def _is_comment_line(stripped: str) -> bool:
@@ -80,35 +131,42 @@ def scan_rules(
     """
     source = source or f"{scanner}_scanner"
     issues: list[Issue] = []
-    lines = content.splitlines()
     rules = rules_store.get_active_rules(scanner=scanner, rule_type=rule_type)
+    status = _file_status.get() or FileScanStatus()
+
+    code_lines: list[tuple[int, str, str]] = []
+    for number, line in enumerate(content.splitlines(), 1):
+        stripped = line.strip()
+        if stripped and not _is_comment_line(stripped.lower() if comment_strip_lower else stripped):
+            code_lines.append((number, line, stripped))
 
     for rule in rules:
         # Multi-line patterns: match against the full content with
         # multiline+dotall so patterns containing \n work correctly.
-        if "\\n" in rule.pattern or "\n" in rule.pattern:
-            m = re.search(rule.pattern, content, re.MULTILINE | re.DOTALL)
-            if not m:
-                continue
-            line_num = content[: m.start()].count("\n") + 1
-            issues.append(_build_issue(rule, source, relative_path, line_num))
-            continue
-
+        multiline = "\\n" in rule.pattern or "\n" in rule.pattern
         # Per-line patterns: language filter (when enabled) runs once per rule.
-        if language_check and rule.language not in ("*", language):
+        if not multiline and language_check and not _rule_applies(rule.language, language):
+            continue
+        if time.monotonic() > status.deadline:
+            status.unfinished_rules.append(rule.id)
             continue
 
-        for i, line in enumerate(lines, 1):
-            stripped = line.strip()
-            if comment_strip_lower:
-                if stripped.lower().startswith(COMMENT_PREFIXES):
-                    continue
-            else:
-                if _is_comment_line(stripped):
-                    continue
-            if re.search(rule.pattern, line):
-                issues.append(_build_issue(
-                    rule, source, relative_path, i,
-                    code_snippet=stripped[:150],
-                ))
+        pattern = _compile(rule.pattern, multiline)
+        try:
+            if multiline:
+                m = pattern.search(content, timeout=SEARCH_TIMEOUT_SECONDS)
+                if m:
+                    line_num = content[: m.start()].count("\n") + 1
+                    issues.append(_build_issue(rule, source, relative_path, line_num))
+                continue
+            for number, line, stripped in code_lines:
+                if pattern.search(line, timeout=SEARCH_TIMEOUT_SECONDS):
+                    issues.append(_build_issue(
+                        rule, source, relative_path, number,
+                        code_snippet=stripped[:150],
+                    ))
+        except TimeoutError:
+            # Matches found before the timeout are kept; the rule is reported
+            # as unfinished so the file does not look fully checked.
+            status.unfinished_rules.append(rule.id)
     return issues

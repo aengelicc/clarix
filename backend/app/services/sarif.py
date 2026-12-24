@@ -37,11 +37,22 @@ def _slugify(name: str) -> str:
     return slug or "Rule"
 
 
-def _all_issues(report: ProjectReport) -> list[Issue]:
-    issues: list[Issue] = list(report.security_findings)
+def issue_key(issue: Issue) -> tuple:
+    return (issue.file, issue.line, issue.rule_id, issue.source, issue.severity, issue.description)
+
+
+def all_issues(report: ProjectReport) -> list[Issue]:
+    """Every finding in the report, once.
+
+    security_findings repeats the security issues already listed per file, and
+    is the only place that repository-level ones (dependencies) appear.
+    """
+    issues: list[Issue] = []
     for fa in report.file_analyses:
         issues.extend(fa.issues)
     issues.extend(report.project_level_issues)
+    seen = {issue_key(i) for i in issues}
+    issues.extend(i for i in report.security_findings if issue_key(i) not in seen)
     return issues
 
 
@@ -139,7 +150,7 @@ def build_sarif(report: ProjectReport) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     llm_counter = 0
 
-    for issue in _all_issues(report):
+    for issue in all_issues(report):
         rule_id = issue.rule_id
         if not rule_id:
             rule_id = f"llm-{llm_counter:04d}"
@@ -168,6 +179,10 @@ def build_sarif(report: ProjectReport) -> dict[str, Any]:
                 "invocations": [
                     {
                         "executionSuccessful": True,
+                        "toolExecutionNotifications": [
+                            {"level": "warning", "message": {"text": note}}
+                            for note in (report.coverage.notes if report.coverage else [])
+                        ],
                         "properties": {
                             "repoName": report.repo_name,
                             "sourceType": report.source_type,

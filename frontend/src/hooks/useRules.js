@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-
-const API = '/api';
+import { apiFetch, errorMessage } from '../lib/api';
 
 export function useRules() {
   const [rules, setRules] = useState([]);
@@ -10,8 +9,8 @@ export function useRules() {
   const fetchRules = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API}/rules`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await apiFetch('/rules');
+      if (!res.ok) throw new Error(await errorMessage(res, `HTTP ${res.status}`));
       setRules(await res.json());
       setError(null);
     } catch (e) {
@@ -24,9 +23,8 @@ export function useRules() {
   useEffect(() => { fetchRules(); }, [fetchRules]);
 
   const createRule = async (data) => {
-    const res = await fetch(`${API}/rules`, {
+    const res = await apiFetch('/rules', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
     const json = await res.json().catch(() => ({}));
@@ -36,9 +34,8 @@ export function useRules() {
   };
 
   const updateRule = async (id, data) => {
-    const res = await fetch(`${API}/rules/${id}`, {
+    const res = await apiFetch(`/rules/${id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
     const json = await res.json().catch(() => ({}));
@@ -48,7 +45,7 @@ export function useRules() {
   };
 
   const deleteRule = async (id) => {
-    const res = await fetch(`${API}/rules/${id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/rules/${id}`, { method: 'DELETE' });
     if (!res.ok) {
       const json = await res.json().catch(() => ({}));
       throw new Error(json.detail || 'Failed to delete rule');
@@ -57,9 +54,8 @@ export function useRules() {
   };
 
   const bulkUpdate = async (enabled) => {
-    const res = await fetch(`${API}/rules`, {
+    const res = await apiFetch('/rules', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),
     });
     if (!res.ok) {

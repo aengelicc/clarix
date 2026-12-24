@@ -18,25 +18,25 @@ SECRET_PATTERNS = [
 
 DANGEROUS_PATTERNS = {
     "Python": [
-        (r"eval\s*\(", "Use of eval() can lead to arbitrary code execution.", Severity.HIGH),
-        (r"exec\s*\(", "Use of exec() can lead to arbitrary code execution.", Severity.HIGH),
+        (r"(?<![\w.])eval\s*\(", "Use of eval() can lead to arbitrary code execution.", Severity.HIGH),
+        (r"(?<![\w.])exec\s*\(", "Use of exec() can lead to arbitrary code execution.", Severity.HIGH),
         (r"subprocess\.call\s*\([^)]*shell\s*=\s*True", "subprocess with shell=True is dangerous with untrusted input.", Severity.HIGH),
         (r"os\.system\s*\(", "os.system() is dangerous and should be replaced with subprocess.", Severity.MEDIUM),
         (r"pickle\.loads?\s*\(", "pickle can execute arbitrary code during deserialization.", Severity.HIGH),
         (r"yaml\.load\s*\([^)]*Loader\s*=\s*yaml\.Loader", "yaml.load with yaml.Loader is unsafe. Use SafeLoader.", Severity.HIGH),
-        (r"input\s*\([^)]*\)\s*eval", "User input passed to eval() is a critical security risk.", Severity.CRITICAL),
+        (r"input\s*\([^)]*\)\s*\beval\b", "User input passed to eval() is a critical security risk.", Severity.CRITICAL),
         (r"DEBUG\s*=\s*True", "DEBUG=True should not be used in production.", Severity.MEDIUM),
         (r"VERIFY_SSL\s*=\s*False|verify\s*=\s*False", "SSL verification disabled. This exposes the app to MITM attacks.", Severity.HIGH),
     ],
     "JavaScript": [
-        (r"eval\s*\(", "eval() is dangerous and should be avoided.", Severity.HIGH),
+        (r"(?<![\w.])eval\s*\(", "eval() is dangerous and should be avoided.", Severity.HIGH),
         (r"""Function\s*\(\s*['"]""", "Dynamic Function constructor is similar to eval().", Severity.HIGH),
         (r"innerHTML\s*[=+:]", "innerHTML assignment can lead to XSS if user input is involved.", Severity.MEDIUM),
         (r"document\.write\s*\(", "document.write() is dangerous and deprecated.", Severity.MEDIUM),
         (r"\.exec\s*\(", "exec() with user input can lead to command injection.", Severity.HIGH),
     ],
     "TypeScript": [
-        (r"eval\s*\(", "eval() is dangerous and should be avoided.", Severity.HIGH),
+        (r"(?<![\w.])eval\s*\(", "eval() is dangerous and should be avoided.", Severity.HIGH),
         (r"innerHTML\s*[=+:]", "innerHTML assignment can lead to XSS if user input is involved.", Severity.MEDIUM),
     ],
     "Java": [
@@ -48,7 +48,7 @@ DANGEROUS_PATTERNS = {
     ],
     "Shell": [
         (r"\$\(", "Command substitution can be dangerous with untrusted input.", Severity.MEDIUM),
-        (r"eval\s", "eval in shell scripts is dangerous.", Severity.HIGH),
+        (r"\beval\s", "eval in shell scripts is dangerous.", Severity.HIGH),
     ],
 }
 
