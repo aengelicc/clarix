@@ -76,6 +76,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Largest file to scan (default: MAX_STATIC_FILE_SIZE_KB). Larger ones are reported as not scanned.",
     )
     scan.add_argument(
+        "--exclude", action="append", default=[], metavar="PATTERN",
+        help="Leave out files matching this .gitignore-style pattern. Repeat for more. "
+             "The report lists them as not scanned.",
+    )
+    scan.add_argument(
         "--include-hidden", action="store_true",
         help="Include hidden files and dotfile directories (default: skip).",
     )
@@ -206,6 +211,7 @@ def _run_scan(args: argparse.Namespace) -> int:
             max_file_size_kb=max_size,
             max_files=args.max_files,
             include_hidden=args.include_hidden,
+            exclude=args.exclude,
         )
     except Exception as e:
         print(f"error: failed to enumerate files: {e}", file=sys.stderr)

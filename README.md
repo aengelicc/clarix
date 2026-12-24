@@ -113,6 +113,9 @@ Install from a local checkout:
 pip install -e .
 clarix scan ./src --format sarif --severity-threshold high --output results.sarif
 
+# Leave files out (.gitignore-style, repeatable); the report lists them as not scanned
+clarix scan ./src --exclude "tests/" --exclude "*.md"
+
 # Or without installing
 python -m clarix_cli scan ./src --format text
 

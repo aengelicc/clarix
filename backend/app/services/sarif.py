@@ -188,6 +188,9 @@ def build_sarif(report: ProjectReport) -> dict[str, Any]:
                             "sourceType": report.source_type,
                             "analysisMode": (report.metadata or {}).get("analysis_mode", "unknown"),
                             "filesAnalyzed": (report.metadata or {}).get("total_files_analyzed", 0),
+                            "filesNotScanned": [
+                                f.model_dump() for f in (report.coverage.files_not_scanned if report.coverage else [])
+                            ],
                         },
                     }
                 ],

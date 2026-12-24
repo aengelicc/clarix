@@ -1,5 +1,6 @@
 """File system utilities."""
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +30,8 @@ SKIP_DIRS = {
     ".git", ".github", ".vscode", ".idea", "target", "vendor", "coverage",
     "htmlcov", ".tox", ".pytest_cache", ".mypy_cache"
 }
+
+EXCLUDED_REASON = "Excluded by the person who ran the scan"
 
 
 def load_gitignore_specs(repo_path: str) -> pathspec.PathSpec | None:
@@ -68,14 +71,18 @@ class Discovery:
 
 
 def discover_files(repo_path: str, max_file_size_kb: int, max_files: int | None = None,
-                   include_hidden: bool = False) -> Discovery:
+                   include_hidden: bool = False, exclude: Sequence[str] = ()) -> Discovery:
     """Walk the repository and list every source file, recording what is left out.
 
     Links that lead outside the repository are never followed: a scanned
     repository is untrusted and must not be able to pull in other files.
+
+    `exclude` takes .gitignore-style patterns. Matching source files are listed
+    as not scanned, so the report shows what the person chose to leave out.
     """
     root_path = Path(repo_path).resolve()
     gitignore = load_gitignore_specs(str(root_path))
+    excluded = pathspec.PathSpec.from_lines("gitwildmatch", exclude)
     found = Discovery()
     for root, dirs, filenames in os.walk(root_path):
         base = Path(root)
@@ -99,6 +106,9 @@ def discover_files(repo_path: str, max_file_size_kb: int, max_files: int | None 
                 continue
             if not is_code_file(file_path):
                 found.unsupported_files += 1
+                continue
+            if excluded.match_file(rel_str):
+                found.not_scanned.append((rel_str, EXCLUDED_REASON))
                 continue
             try:
                 if not file_path.resolve(strict=True).is_relative_to(root_path):

@@ -232,3 +232,23 @@ def test_cli_exports_once_and_warns(tmp_path, capsys):
     out, err = capsys.readouterr()
     assert len(json.loads(out)["runs"][0]["results"]) == 1
     assert "1 source file of 2 was not scanned." in err
+
+
+def test_excluded_files_are_listed_as_not_scanned(tmp_path, capsys):
+    import json
+
+    from clarix_cli.cli import main
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "sample.py").write_text("eval(user_input)\n")
+    (tmp_path / "rules.py").write_text("eval(user_input)\n")
+    (tmp_path / "app.py").write_text("x = 1\n")
+
+    code = main(["scan", str(tmp_path), "--format", "sarif", "--exclude", "tests/", "--exclude", "rules.py"])
+
+    out = capsys.readouterr()
+    run = json.loads(out.out)["runs"][0]
+    assert code == 0
+    assert run["results"] == []
+    listed = run["invocations"][0]["properties"]["filesNotScanned"]
+    assert {f["path"] for f in listed} == {"tests/sample.py", "rules.py"}
+    assert "2 source files of 3 were not scanned" in out.err
