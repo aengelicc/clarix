@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   security-events: write  # required to upload SARIF to GitHub Code Scanning
+  pull-requests: write  # required to post the results comment
 
 jobs:
   clarix:
