@@ -65,14 +65,14 @@ def test_health_check_stays_open():
     assert _client(host="10.0.0.5").get("/api/health").status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/api/analyze", "/api/analyze/stream", "/api/analyze/sarif"])
+@pytest.mark.parametrize("path", ["/api/analyze", "/api/scans", "/api/analyze/sarif"])
 def test_remote_callers_cannot_scan_server_folders(monkeypatch, repo, path):
     monkeypatch.setattr(settings, "allow_unauthenticated", True)
     client = _client(host="10.0.0.5")
     body = {"source": str(repo), "analysis_mode": "static"}
     assert client.post(path, json=body).status_code == 403
     monkeypatch.setattr(settings, "allowed_local_paths", str(repo))
-    assert client.post(path, json=body).status_code == 200
+    assert client.post(path, json=body).is_success
     assert _scan(client, "/etc").status_code == 400
 
 
@@ -80,14 +80,10 @@ def test_local_scan_still_works(repo):
     assert _scan(_client(), repo).status_code == 200
 
 
-def test_cancel_needs_a_job_id():
-    assert _client().post("/api/analyze/cancel", json={}).status_code == 400
-
-
 def test_internal_errors_are_not_shown(monkeypatch, repo):
     def boom(*args, **kwargs):
         raise RuntimeError(f"secret {TOKEN}")
-    monkeypatch.setattr("app.api.analysis.discover_files", boom)
+    monkeypatch.setattr("app.services.pipeline.discover_files", boom)
     response = _scan(_client(raise_server_exceptions=False), repo)
     assert response.status_code == 500
     assert TOKEN not in response.text

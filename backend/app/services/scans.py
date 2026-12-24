@@ -1,0 +1,189 @@
+"""Background scans that outlive the browser tab and can be resumed.
+
+A scan runs in its own thread and its state is kept in SQLite. Resuming runs
+the scan again with the same settings. The static rules are quick to repeat,
+and every AI reply already received is read back from disk (see `llm_cache`),
+so only files without a reply, or changed since, are sent to the AI again.
+
+API keys and tokens are held in memory while a scan runs and are never saved.
+"""
+import json
+import threading
+import traceback
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from app.core.config import settings
+from app.core.models import AnalyzeRequest, ProjectReport, ScanSummary
+from app.services import database
+from app.services.analyzer import ScanCancelled
+from app.services.ingestion import is_remote
+from app.services.pipeline import ScanError, run_analysis, scan_mode
+
+_SECRETS = {"api_key", "github_pat"}
+
+
+class ScanBusy(Exception):
+    """The scan is running, so it cannot be resumed or deleted."""
+
+
+@dataclass
+class _Job:
+    cancel: threading.Event = field(default_factory=threading.Event)
+    message: str = "Starting..."
+    current: int = 0
+    total: int = 0
+
+
+_jobs: dict[str, _Job] = {}
+_jobs_lock = threading.Lock()
+_slots = threading.BoundedSemaphore(settings.max_concurrent_scans)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _set_status(scan_id: str, status: str, error: str | None = None) -> None:
+    with database.connect() as db:
+        db.execute("UPDATE scans SET status = ?, error = ?, updated_at = ? WHERE id = ?",
+                   (status, error, _now(), scan_id))
+
+
+def _save_report(scan_id: str, report: ProjectReport) -> None:
+    with database.connect() as db:
+        db.execute(
+            "UPDATE scans SET status = 'completed', error = NULL, updated_at = ?, "
+            "repo_name = ?, report = ?, ai_unfinished = ? WHERE id = ?",
+            (_now(), report.repo_name, report.model_dump_json(), _needs_ai_retry(report), scan_id),
+        )
+
+
+def _needs_ai_retry(report: ProjectReport) -> bool:
+    ai = report.coverage.ai if report.coverage else None
+    return bool(ai and (ai.files_failed or ai.architecture_status == "failed"))
+
+
+def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
+    def on_progress(message: str, current: int = 0, total: int = 0) -> None:
+        job.message, job.current, job.total = message, current, total
+
+    has_slot = False
+    try:
+        while not (has_slot := _slots.acquire(timeout=0.5)):
+            if job.cancel.is_set():
+                raise ScanCancelled
+            job.message = "Waiting for another scan to finish..."
+        _set_status(scan_id, "running")
+        report = run_analysis(request, cancel_event=job.cancel, on_progress=on_progress)
+        _save_report(scan_id, report)
+    except ScanCancelled:
+        _set_status(scan_id, "cancelled")
+    except ScanError as e:
+        _set_status(scan_id, "failed", str(e))
+    except Exception:
+        print(f"[scan {scan_id}] failed", flush=True)
+        traceback.print_exc()
+        _set_status(scan_id, "failed", "The scan failed due to an internal error. Check server logs for details.")
+    finally:
+        if has_slot:
+            _slots.release()
+        with _jobs_lock:
+            _jobs.pop(scan_id, None)
+
+
+def _launch(scan_id: str, request: AnalyzeRequest) -> None:
+    job = _Job()
+    with _jobs_lock:
+        if scan_id in _jobs:
+            raise ScanBusy
+        _jobs[scan_id] = job
+    try:
+        _set_status(scan_id, "queued")
+        # A daemon thread, so that stopping the server never waits for a scan.
+        # The next start marks the scan as interrupted.
+        threading.Thread(target=_run, args=(scan_id, request, job), daemon=True).start()
+    except BaseException:
+        with _jobs_lock:
+            _jobs.pop(scan_id, None)
+        raise
+
+
+def start(request: AnalyzeRequest) -> str:
+    scan_id = str(uuid.uuid4())
+    now = _now()
+    with database.connect() as db:
+        db.execute(
+            "INSERT INTO scans (id, created_at, updated_at, status, request) VALUES (?, ?, ?, 'queued', ?)",
+            (scan_id, now, now, request.model_dump_json(exclude=_SECRETS)),
+        )
+    _launch(scan_id, request)
+    return scan_id
+
+
+def get_request(scan_id: str) -> AnalyzeRequest | None:
+    """The settings a scan was started with, without its keys."""
+    with database.connect() as db:
+        row = db.execute("SELECT request FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    return AnalyzeRequest.model_validate_json(row["request"]) if row else None
+
+
+def resume(scan_id: str, request: AnalyzeRequest) -> None:
+    _launch(scan_id, request)
+
+
+def cancel(scan_id: str) -> None:
+    with _jobs_lock:
+        job = _jobs.get(scan_id)
+    if job:
+        job.cancel.set()
+
+
+def delete(scan_id: str) -> None:
+    with _jobs_lock:
+        if scan_id in _jobs:
+            raise ScanBusy
+        with database.connect() as db:
+            db.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
+
+
+def _summary(row) -> ScanSummary:
+    request = AnalyzeRequest(**json.loads(row["request"]))
+    with _jobs_lock:
+        job = _jobs.get(row["id"])
+    return ScanSummary(
+        id=row["id"], created_at=row["created_at"], updated_at=row["updated_at"], status=row["status"],
+        source=request.source, source_type="github" if is_remote(request.source) else "local",
+        repo_name=row["repo_name"], analysis_mode=scan_mode(request),
+        llm_provider=request.llm_provider or settings.llm_provider, error=row["error"],
+        has_report=bool(row["has_report"]), ai_unfinished=bool(row["ai_unfinished"]),
+        message="" if not job else "Stopping..." if job.cancel.is_set() else job.message,
+        current=job.current if job else 0, total=job.total if job else 0,
+    )
+
+
+_SUMMARY_QUERY = """
+    SELECT id, created_at, updated_at, status, request, repo_name, error, ai_unfinished,
+           report IS NOT NULL AS has_report
+    FROM scans
+"""
+
+
+def list_all() -> list[ScanSummary]:
+    with database.connect() as db:
+        rows = db.execute(_SUMMARY_QUERY + "ORDER BY created_at DESC, rowid DESC").fetchall()
+    return [_summary(row) for row in rows]
+
+
+def get(scan_id: str) -> ScanSummary | None:
+    with database.connect() as db:
+        row = db.execute(_SUMMARY_QUERY + "WHERE id = ?", (scan_id,)).fetchone()
+    return _summary(row) if row else None
+
+
+def get_report(scan_id: str) -> str | None:
+    """The latest report as JSON text."""
+    with database.connect() as db:
+        row = db.execute("SELECT report FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    return row["report"] if row else None

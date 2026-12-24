@@ -1,4 +1,4 @@
-"""Tests for the in-process LLM response cache.
+"""Tests for the stored AI replies.
 
 Covers the three behaviours that matter:
 - cache hit returns the stored response without invoking the provider
@@ -10,7 +10,7 @@ import time
 import pytest
 
 from app.core import config
-from app.services import llm_cache
+from app.services import database, llm_cache
 
 
 @pytest.fixture(autouse=True)
@@ -81,13 +81,14 @@ def test_prompt_version_busts_cache():
 
 
 def test_ttl_expiry_evicts_entry():
-    # Plant a stale entry directly so we don't have to sleep through the real TTL.
-    key = llm_cache._make_key("anthropic", "claude-sonnet-4-6", "sys", "user", 4096)
-    with llm_cache._lock:
-        llm_cache._cache[key] = (time.time() - 1.0, "old response")
+    llm_cache.set("anthropic", "claude-sonnet-4-6", "sys", "user", 4096, "old response")
+    with database.connect() as db:
+        db.execute("UPDATE ai_replies SET expires_at = ?", (time.time() - 1.0,))
     result = llm_cache.get("anthropic", "claude-sonnet-4-6", "sys", "user", 4096)
     assert result is None
-    assert llm_cache.size() == 0
+    # Expired replies are deleted when the next one is saved.
+    llm_cache.set("anthropic", "claude-sonnet-4-6", "sys", "other", 4096, "new response")
+    assert llm_cache.size() == 1
     # Eviction should be reflected in stats.
     assert llm_cache.stats()["evictions"] >= 1
 

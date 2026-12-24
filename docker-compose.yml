@@ -9,8 +9,10 @@ services:
       ALLOW_UNAUTHENTICATED: "true"
     ports:
       - "127.0.0.1:8000:8000"
-    # To scan local folders, mount them and list the mount point, for example:
-    #   volumes: ["/path/to/projects:/projects:ro"]
+    volumes:
+      - clarix-data:/data  # scans and reports
+    # To scan local folders, add them to `volumes` and list the mount point, for example:
+    #   - /path/to/projects:/projects:ro
     # with ALLOWED_LOCAL_PATHS=/projects in backend/.env
     restart: unless-stopped
 
@@ -21,3 +23,6 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+
+volumes:
+  clarix-data:

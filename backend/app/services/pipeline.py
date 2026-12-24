@@ -1,0 +1,85 @@
+"""Runs one scan from start to finish: fetch, list files, static rules, AI review."""
+import threading
+
+from app.core.config import settings
+from app.core.models import AnalyzeRequest, ProjectReport
+from app.services.analyzer import CodeAnalyzer
+from app.services.file_utils import discover_files, no_files_message
+from app.services.framework_prompts import get_framework_block
+from app.services.ingestion import IngestionError, RepoIngestor, is_remote, normalize_repo_url, validate_local_path
+from app.services.llm import LLMClient
+
+
+class ScanError(Exception):
+    """The scan cannot be done. The message is safe to show to the caller."""
+
+
+def scan_mode(request: AnalyzeRequest) -> str:
+    return "static" if request.static_only else request.analysis_mode
+
+
+def _build_llm(request: AnalyzeRequest) -> LLMClient | None:
+    if scan_mode(request) == "static":
+        return None
+    provider = (request.llm_provider or settings.llm_provider).lower()
+    if provider == "anthropic":
+        server_key, model = settings.anthropic_api_key, settings.anthropic_model
+    else:
+        server_key, model = settings.openai_api_key, settings.openai_model
+    api_key = request.api_key or server_key
+    if not api_key:
+        raise ScanError("AI review needs an API key. Add one in Analysis Settings, or choose Static only.")
+    return LLMClient(provider=provider, api_key=api_key, model=model)
+
+
+def check_request(request: AnalyzeRequest) -> None:
+    """Raise ScanError for mistakes that can be found without starting the scan."""
+    try:
+        if is_remote(request.source):
+            normalize_repo_url(request.source)
+        else:
+            validate_local_path(request.source)
+        get_framework_block(request.frameworks)
+    except (IngestionError, ValueError) as e:
+        raise ScanError(str(e)) from e
+    _build_llm(request)
+
+
+def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None = None,
+                 on_progress=None) -> ProjectReport:
+    """Run the full pipeline. Raises ScanError or ScanCancelled."""
+    llm_client = _build_llm(request)
+    ingestor = RepoIngestor(github_pat=request.github_pat or settings.github_pat)
+    try:
+        if on_progress:
+            on_progress("Fetching repository...", 0, 0)
+        repo_path, source_type, repo_name = ingestor.ingest(request.source)
+
+        if on_progress:
+            on_progress("Listing files...", 0, 0)
+        discovery = discover_files(repo_path, max_file_size_kb=settings.max_static_file_size_kb)
+        if not discovery.files:
+            raise ScanError(no_files_message(discovery))
+
+        analyzer = CodeAnalyzer(
+            llm_client,
+            max_file_tokens=settings.max_file_tokens,
+            cancel_event=cancel_event,
+            frameworks=request.frameworks,
+            cross_file_context=settings.cross_file_context_enabled,
+            cross_file_context_max_tokens=settings.cross_file_context_max_tokens,
+            max_ai_files=request.max_files or settings.max_files,
+            max_ai_file_size_kb=request.max_file_size_kb or settings.max_file_size_kb,
+            ai_concurrency=settings.ai_concurrency,
+        )
+        report = analyzer.analyze_repo(
+            repo_path, discovery.files, repo_name, source_type,
+            on_progress=on_progress, mode=scan_mode(request), discovery=discovery,
+        )
+        if ingestor.commit:
+            report.metadata["commit"] = ingestor.commit
+        return report
+    except IngestionError as e:
+        raise ScanError(str(e)) from e
+    finally:
+        ingestor.cleanup()

@@ -194,6 +194,31 @@ class AnalyzeRequest(BaseModel):
     frameworks: list[str] | None = None
 
 
+class ResumeRequest(BaseModel):
+    github_pat: str | None = None
+    api_key: str | None = None
+
+
+class ScanSummary(BaseModel):
+    id: str
+    created_at: str
+    updated_at: str
+    # "interrupted" means that the server stopped while the scan was running.
+    status: Literal["queued", "running", "completed", "failed", "cancelled", "interrupted"]
+    source: str
+    source_type: str
+    repo_name: str | None = None
+    analysis_mode: str
+    llm_provider: str
+    error: str | None = None
+    has_report: bool = False
+    ai_unfinished: bool = False  # some AI calls failed, so resuming can add to the report
+    # Progress, only while the scan is queued or running.
+    message: str = ""
+    current: int = 0
+    total: int = 0
+
+
 class AnalyzeResponse(BaseModel):
     success: bool
     report: ProjectReport | None = None

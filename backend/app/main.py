@@ -1,4 +1,5 @@
 """FastAPI application entry point."""
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,12 +8,23 @@ from app.api.analysis import router as analysis_router
 from app.api.browse import router as browse_router
 from app.api.fp_marks import router as fp_marks_router
 from app.api.rules import router as rules_router
+from app.api.scans import router as scans_router
 from app.core.auth import require_auth
+from app.services import database
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    database.take_ownership()
+    yield
+    database.release_ownership()
+
 
 app = FastAPI(
     title="Clarix API",
     description="Pre-deployment code assessment backend",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -26,6 +38,7 @@ app.add_middleware(
 _auth_dep = [Depends(require_auth)]
 
 app.include_router(analysis_router, prefix="/api", tags=["analysis"], dependencies=_auth_dep)
+app.include_router(scans_router, prefix="/api", tags=["scans"], dependencies=_auth_dep)
 app.include_router(browse_router, prefix="/api", tags=["browse"], dependencies=_auth_dep)
 app.include_router(rules_router, prefix="/api", tags=["rules"], dependencies=_auth_dep)
 app.include_router(fp_marks_router, prefix="/api", tags=["fp-marks"], dependencies=_auth_dep)
