@@ -1,8 +1,9 @@
 import { useState, Component } from 'react';
 import { Shield, AlertCircle } from 'lucide-react';
-import { useAnalysis } from './hooks/useAnalysis';
+import { useScans } from './hooks/useScans';
 import Header from './components/Header';
 import InputForm from './components/InputForm';
+import ScanList from './components/ScanList';
 import Dashboard from './components/Dashboard';
 import RulesManager from './components/RulesManager';
 
@@ -29,7 +30,22 @@ class AppErrorBoundary extends Component {
 }
 
 function App() {
-  const { report, loading, error, progress, analyze, cancel, clear } = useAnalysis();
+  const { scans, starting, report, error, refresh, start, resume, cancel, remove, open, closeReport } = useScans();
+  const [config, setConfig] = useState({
+    max_files: 100,
+    max_file_size_kb: 500,
+    llm_provider: 'anthropic',
+    api_key: '',
+    github_pat: '',
+    analysis_mode: 'per_file',
+    frameworks: [],
+  });
+
+  // Keys are never saved on the server, so a resumed scan needs them again.
+  const resumeScan = (scan) => resume(scan.id, {
+    api_key: scan.llm_provider === config.llm_provider ? config.api_key || null : null,
+    github_pat: config.github_pat || null,
+  });
   const [showRules, setShowRules] = useState(false);
 
   return (
@@ -56,7 +72,13 @@ function App() {
               </p>
             </div>
 
-            <InputForm onAnalyze={analyze} onCancel={cancel} loading={loading} progress={progress} />
+            <InputForm
+              config={config}
+              setConfig={setConfig}
+              onAnalyze={start}
+              onTokenChange={() => refresh().catch(() => {})}
+              loading={starting}
+            />
 
             <div className="mt-4 text-center">
               <button onClick={() => setShowRules(true)} className="text-xs text-slate-400 hover:text-slate-600 underline">
@@ -68,15 +90,17 @@ function App() {
               <div className="mt-6 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
                 <AlertCircle className="text-red-600 shrink-0 mt-0.5" size={20} />
                 <div>
-                  <h3 className="font-medium text-red-800">Analysis Failed</h3>
+                  <h3 className="font-medium text-red-800">Something went wrong</h3>
                   <p className="text-red-700 text-sm mt-1">{error}</p>
                 </div>
               </div>
             )}
+
+            <ScanList scans={scans} onOpen={open} onResume={resumeScan} onCancel={cancel} onDelete={remove} />
           </div>
         ) : (
           <AppErrorBoundary>
-            <Dashboard report={report} onReset={clear} />
+            <Dashboard report={report} onReset={closeReport} />
           </AppErrorBoundary>
         )}
       </main>

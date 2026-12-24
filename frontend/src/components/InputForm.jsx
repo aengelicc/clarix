@@ -2,20 +2,10 @@ import { useState } from 'react';
 import { Search, Folder, Loader2, Settings2, KeyRound, FolderOpen } from 'lucide-react';
 import { apiFetch, getAccessToken, setAccessToken } from '../lib/api';
 
-export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
+export default function InputForm({ config, setConfig, onAnalyze, onTokenChange, loading }) {
   const [sourceType, setSourceType] = useState('github');
   const [source, setSource] = useState('');
   const [showSettings, setShowSettings] = useState(false);
-  const [config, setConfig] = useState({
-    max_files: 100,
-    max_file_size_kb: 500,
-    llm_provider: 'anthropic',
-    api_key: '',
-    github_pat: '',
-    analysis_mode: 'per_file',
-    frameworks: [],
-  });
-
   const [browsing, setBrowsing] = useState(false);
   const [accessToken, setToken] = useState(getAccessToken);
 
@@ -35,6 +25,7 @@ export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!source.trim()) return;
+    setShowSettings(false); // brings the scan list into view
     onAnalyze(source, sourceType, {
       ...config,
       max_files: config.max_files || null,
@@ -271,6 +262,7 @@ export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
                   setToken(token);
                   setAccessToken(token);
                 }}
+                onBlur={onTokenChange}
                 className="input-field font-mono text-sm"
                 autoComplete="off"
               />
@@ -327,31 +319,14 @@ export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
           </div>
         )}
 
-        {/* Submit / Cancel */}
-        {loading ? (
-          <div className="flex gap-3">
-            <div className="btn-primary flex-1 justify-center pointer-events-none opacity-80">
-              <Loader2 className="animate-spin" size={20} />
-              {progress || 'Analyzing...'}
-            </div>
-            <button
-              type="button"
-              onClick={onCancel}
-              className="btn-secondary shrink-0"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button
-            type="submit"
-            disabled={!source.trim()}
-            className="btn-primary w-full justify-center"
-          >
-            <Search size={20} />
-            Start Analysis
-          </button>
-        )}
+        <button
+          type="submit"
+          disabled={loading || !source.trim()}
+          className="btn-primary w-full justify-center"
+        >
+          {loading ? <Loader2 className="animate-spin" size={20} /> : <Search size={20} />}
+          Start Analysis
+        </button>
       </form>
     </div>
   );

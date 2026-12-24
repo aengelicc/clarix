@@ -1,6 +1,7 @@
 """Application configuration via environment variables."""
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 _HERE = Path(__file__).parent
@@ -40,10 +41,20 @@ class Settings(BaseSettings):
     max_file_size_kb: int = 500
     max_file_tokens: int = 8000
 
-    # LLM response cache (in-process, lost on restart; see app/services/llm_cache.py)
+    # How many files are sent to the AI at the same time.
+    ai_concurrency: int = Field(default=4, ge=1)
+
+    # Scans that run at the same time. Others wait their turn.
+    max_concurrent_scans: int = Field(default=2, ge=1)
+
+    # Where scans, reports, AI replies and temporary clones are kept.
+    data_dir: str = "~/.clarix"
+
+    # AI replies are kept on disk, so that a resumed or repeated scan does not
+    # pay for the same file twice (see app/services/llm_cache.py).
     llm_cache_enabled: bool = True
     llm_cache_ttl_seconds: int = 7 * 24 * 3600  # one week
-    llm_cache_max_entries: int = 1024
+    llm_cache_max_entries: int = 20_000
 
     # Cross-file context for per-file LLM mode. When enabled, the analyzer
     # follows the file's same-repo imports and inlines a budget-capped

@@ -9,6 +9,11 @@ from app.services.framework_prompts import get_framework_block
 # How many file summaries the architecture review reads.
 SYNTHESIS_FILE_LIMIT = 30
 
+# The SDKs wait and try again after rate limits, server errors and lost
+# connections. They do not retry errors that would recur, such as a bad key.
+_MAX_RETRIES = 5
+_TIMEOUT_SECONDS = 300
+
 
 class LLMClient:
     # Union type — the SDK client objects don't share a useful base, and we
@@ -45,10 +50,14 @@ class LLMClient:
             raise ValueError(f"API key not provided for {self.provider}")
         if self.provider == "anthropic":
             import anthropic
-            self.client = anthropic.Anthropic(api_key=self.api_key)
+            self.client = anthropic.Anthropic(
+                api_key=self.api_key, max_retries=_MAX_RETRIES, timeout=_TIMEOUT_SECONDS,
+            )
         else:
             import openai
-            self.client = openai.OpenAI(api_key=self.api_key)
+            self.client = openai.OpenAI(
+                api_key=self.api_key, max_retries=_MAX_RETRIES, timeout=_TIMEOUT_SECONDS,
+            )
 
     def _extract_json(self, text: str) -> dict | None:
         # Try direct parse first (clean LLM responses)

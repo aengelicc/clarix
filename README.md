@@ -44,7 +44,7 @@ Clarix is built for the *right before I push* moment:
 | 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. |
 | 🌐 **GitHub + local** | Paste a repo URL or browse a local folder. Public or private repos. |
 | ⚙️ **Rules manager** | Enable, disable, edit, add, or bulk-toggle rules from the UI. |
-| 📡 **Live streaming** | Findings stream in real time over SSE as files are scanned. |
+| ⏯️ **Background scans** | Scans run on the server. Close the page, come back later, and resume a scan that was cut short. |
 | 📤 **Multi-format export** | Markdown, JSON, or SARIF 2.1.0 (GitHub Code Scanning compatible). |
 | 🔌 **CI-friendly exit codes** | `0` clean · `1` findings · `2` usage error · `3` scan error. |
 | 🐳 **Docker ready** | `docker-compose up` for production. Dual-mode image: API or CLI. |
@@ -102,7 +102,25 @@ Open **http://localhost:5173** — the dev server proxies API calls to `:8000` a
 2. *(Optional)* Open **Analysis Settings** to pick an LLM provider, or toggle **Static analysis only** to skip LLM calls entirely.
 3. Click **Start Analysis**.
 
-Results stream in across five tabs: **Overview · Issues · Files · Compliance · AI Insights**. The Compliance tab has separate views for HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, and CIS Controls v8.
+Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, across five tabs: **Overview · Issues · Files · Compliance · AI Insights**. The Compliance tab has separate views for HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, and CIS Controls v8.
+
+### Resuming a scan
+
+A scan that was cancelled, failed, or stopped with the server shows a **Resume** button, and so does a finished scan with failed AI reviews. Resuming reads the code again and repeats the static rules, but only sends the AI files that have no saved reply or have changed. Replies are kept for a week.
+
+Your API key and GitHub token are never saved. Enter them again in **Analysis Settings** before resuming, unless they are set on the server.
+
+### Scan API
+
+| | |
+|---|---|
+| `POST /api/scans` | Start a scan (same body as `/api/analyze`) |
+| `GET /api/scans` | List scans |
+| `GET /api/scans/{id}` | Status and progress |
+| `GET /api/scans/{id}/report` | Latest report |
+| `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none |
+| `POST /api/scans/{id}/cancel` | Stop |
+| `DELETE /api/scans/{id}` | Delete the scan and its report |
 
 ---
 
@@ -190,6 +208,10 @@ All backend config lives in `backend/.env`:
 | `MAX_FILES`          | `100`                      | Most files sent for AI review            |
 | `MAX_FILE_SIZE_KB`   | `500`                      | Largest file sent for AI review          |
 | `MAX_STATIC_FILE_SIZE_KB` | `5120`                | Largest file the static rules scan       |
+| `AI_CONCURRENCY`     | `4`                        | Files sent to the AI at the same time. Lower it if you hit rate limits |
+| `MAX_CONCURRENT_SCANS` | `2`                      | Scans that run at the same time; others wait |
+| `DATA_DIR`           | `~/.clarix`                | Scans, reports and AI replies. Reports quote source code, so keep it private |
+| `LLM_CACHE_ENABLED`  | `true`                     | Save AI replies. When off, resuming a scan pays for every file again |
 | `API_SECRET_TOKEN`   | —                          | Access token; required to accept requests from other machines |
 | `ALLOW_UNAUTHENTICATED` | `false`                 | Accept requests without a token when the port is only reachable from this machine |
 | `ALLOWED_LOCAL_PATHS` | —                         | Comma-separated folders that may be scanned. Needed for callers on other machines |
@@ -197,6 +219,8 @@ All backend config lives in `backend/.env`:
 | `GITHUB_TOKEN_HOSTS` | `github.com`               | Hosts the GitHub token is sent to (add your GitHub Enterprise host here and above) |
 
 Static rules run on every source file, whatever the AI limits are.
+
+Run a single server process for each `DATA_DIR`. A second one, including `uvicorn --workers 2`, refuses to start.
 
 ### What a report covers
 
@@ -238,7 +262,7 @@ Rules are persisted in `backend/app/data/rules.json` and survive restarts.
 clarix/
 ├── backend/
 │   ├── app/
-│   │   ├── api/           # REST + SSE endpoints
+│   │   ├── api/           # REST endpoints
 │   │   ├── core/          # Pydantic models & config
 │   │   ├── data/          # rules.json (seeded on first run)
 │   │   └── services/      # Ingestion, LLM, scanners, rules store
@@ -250,7 +274,7 @@ clarix/
 └── frontend/
     ├── src/
     │   ├── components/    # Dashboard, RulesManager, InputForm, …
-    │   └── hooks/         # useAnalysis, useRules
+    │   └── hooks/         # useScans, useRules
     └── package.json
 ```
 

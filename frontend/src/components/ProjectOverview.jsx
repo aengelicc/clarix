@@ -105,6 +105,14 @@ export default function ProjectOverview({ report }) {
             <p className="text-slate-500">Model</p>
             <p className="font-medium text-slate-900">{report.metadata?.llm_model}</p>
           </div>
+          {report.metadata?.commit && (
+            <div>
+              <p className="text-slate-500">Commit</p>
+              <p className="font-medium font-mono text-slate-900" title={report.metadata.commit}>
+                {report.metadata.commit.slice(0, 10)}
+              </p>
+            </div>
+          )}
           <div>
             <p className="text-slate-500">Generated</p>
             <p className="font-medium text-slate-900">{new Date(report.generated_at).toLocaleString()}</p>

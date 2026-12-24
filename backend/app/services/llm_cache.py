@@ -1,39 +1,33 @@
-"""In-process TTL cache for LLM responses.
+"""AI replies kept on disk, so the same question is never paid for twice.
 
-Why: identical file content sent to the LLM produces an identical response
-(deterministic for a given provider + model + prompt + temperature). When the
-same code is scanned multiple times in development, the analyzer burns real
-API credits re-running the same call. This module short-circuits that.
+Why: a large scan can take hours and cost real money. Each reply is saved as
+soon as it arrives. When a scan is resumed after a restart, a cancel or a
+failure, files that already have a reply are not sent again. Repeated scans of
+unchanged files benefit in the same way.
 
-Scope: in-memory only. Single-process. Lost on restart — that's a feature
-during dev (we always want a fresh result on a fresh server). If we ever
-need cross-process persistence, swap the dict for SQLite or Redis without
-touching the public API.
-
-Concurrency: a `threading.RLock` guards the dict. The analysis pipeline
-runs LLM calls inside a worker thread (see `api/analysis.py`); the cache
-is shared across requests, so the lock is process-wide. `RLock` matches
-the pattern in `rules_store.py` and is safe against re-entry.
+Storage: the `ai_replies` table (see `database.py`). Replies expire after
+`llm_cache_ttl_seconds`, and the oldest go first above `llm_cache_max_entries`.
 
 Cache key: SHA-256 hash of `(PROMPT_VERSION, provider, model, max_tokens,
-system_prompt, user_prompt)`. We hash the full prompts (not just the user
-prompt) so a future prompt-template change is reflected in the key
-automatically, but we also expose `PROMPT_VERSION` as a manual kill-switch
-to flush all entries without restarting the server.
+system_prompt, user_prompt)`. The full prompts are hashed, so changed code or
+a changed prompt template is a miss. `PROMPT_VERSION` is a manual way to
+ignore every older reply.
 """
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 import threading
 import time
+
+from app.services import database
 
 # Bump this whenever the system prompts in `llm.py` change in a way that
 # would change the LLM's output for the same input. Bumping forces a clean
 # miss on the next call; the old entries age out via TTL.
 PROMPT_VERSION = "v1"
 
-_cache: dict[str, tuple[float, str]] = {}  # key -> (expires_at_unix_ts, response_text)
-_lock = threading.RLock()
+_lock = threading.Lock()  # guards _stats
 _stats = {"hits": 0, "misses": 0, "stores": 0, "evictions": 0}
 
 
@@ -85,20 +79,13 @@ def get(
     if not _is_enabled():
         return None
     key = _make_key(provider, model, system_prompt, user_prompt, max_tokens)
-    now = time.time()
+    with database.connect() as db:
+        row = db.execute(
+            "SELECT reply FROM ai_replies WHERE key = ? AND expires_at >= ?", (key, time.time()),
+        ).fetchone()
     with _lock:
-        entry = _cache.get(key)
-        if entry is None:
-            _stats["misses"] += 1
-            return None
-        expires_at, response_text = entry
-        if expires_at < now:
-            del _cache[key]
-            _stats["evictions"] += 1
-            _stats["misses"] += 1
-            return None
-        _stats["hits"] += 1
-        return response_text
+        _stats["hits" if row else "misses"] += 1
+    return row["reply"] if row else None
 
 
 def set(
@@ -113,28 +100,37 @@ def set(
     if not _is_enabled():
         return
     key = _make_key(provider, model, system_prompt, user_prompt, max_tokens)
-    expires_at = time.time() + _ttl_seconds()
+    now = time.time()
+    try:
+        with database.connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO ai_replies (key, expires_at, reply) VALUES (?, ?, ?)",
+                (key, now + _ttl_seconds(), response_text),
+            )
+            evicted = db.execute("DELETE FROM ai_replies WHERE expires_at < ?", (now,)).rowcount
+            evicted += db.execute(
+                "DELETE FROM ai_replies WHERE key IN "
+                "(SELECT key FROM ai_replies ORDER BY expires_at DESC, rowid DESC LIMIT -1 OFFSET ?)",
+                (_max_entries(),),
+            ).rowcount
+    except (OSError, sqlite3.Error) as e:
+        # A full disk must not throw away a reply that has been paid for.
+        print(f"[llm_cache] reply not saved: {type(e).__name__}", flush=True)
+        return
     with _lock:
-        if len(_cache) >= _max_entries():
-            # Simple LRU-by-expiry: drop the entry with the earliest expires_at.
-            # Good enough for a dev-grade cache; if we ever need true LRU we'd
-            # swap in `collections.OrderedDict` or `functools.lru_cache`.
-            oldest_key = min(_cache, key=lambda k: _cache[k][0])
-            del _cache[oldest_key]
-            _stats["evictions"] += 1
-        _cache[key] = (expires_at, response_text)
         _stats["stores"] += 1
+        _stats["evictions"] += evicted
 
 
 def clear() -> None:
     """Drop every entry. Useful for tests."""
-    with _lock:
-        _cache.clear()
+    with database.connect() as db:
+        db.execute("DELETE FROM ai_replies")
 
 
 def size() -> int:
-    with _lock:
-        return len(_cache)
+    with database.connect() as db:
+        return db.execute("SELECT COUNT(*) FROM ai_replies").fetchone()[0]
 
 
 def stats() -> dict:

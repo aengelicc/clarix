@@ -1,6 +1,9 @@
 """Main analysis orchestrator."""
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from app.core.models import (
     Category,
@@ -31,6 +34,10 @@ _BUNDLE_TOKEN_BUDGET = 150_000
 _MAX_CONSECUTIVE_AI_FAILURES = 5
 
 
+class ScanCancelled(Exception):
+    """The person stopped the scan."""
+
+
 def _describe_ai_error(error: Exception) -> str:
     """Name the failure without its message, which can contain the API key."""
     status = getattr(error, "status_code", None)
@@ -52,11 +59,13 @@ class CodeAnalyzer:
         cross_file_context_max_tokens: int = 2000,
         max_ai_files: int | None = None,
         max_ai_file_size_kb: int | None = None,
+        ai_concurrency: int = 1,
     ):
         self.llm = llm_client
         self.max_file_tokens = max_file_tokens
         self.max_ai_files = max_ai_files
         self.max_ai_file_size_kb = max_ai_file_size_kb
+        self.ai_concurrency = ai_concurrency
         self.cancel_event = cancel_event
         # Validated once at construction time so a bad id fails fast
         # (instead of crashing mid-analysis inside the LLM call).
@@ -69,8 +78,7 @@ class CodeAnalyzer:
 
     def _check_cancel(self):
         if self.cancel_event and self.cancel_event.is_set():
-            from app.api.analysis import _AnalysisCancelled
-            raise _AnalysisCancelled()
+            raise ScanCancelled
 
     def _run_static_scanners(self, abs_path, rel_path_str: str, language: str, content: str) -> list[Issue]:
         return (
@@ -313,24 +321,14 @@ class CodeAnalyzer:
         all_issues.extend(kept)
         return len(kept)
 
-    def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
-        """One AI call per file. A failed call is recorded and the scan goes on."""
+    def _ask_ai(self, repo_path_obj, fa: FileAnalysis) -> tuple[str, Any]:
+        """Send one file. Returns the file's AI status, and the reply or the reason there is none."""
         assert self.llm is not None
-        total = len(candidates)
-        failures_in_a_row = 0
-        for i, fa in enumerate(candidates):
-            self._check_cancel()
-            if failures_in_a_row >= _MAX_CONSECUTIVE_AI_FAILURES:
-                self._skip_ai(fa, "stopped after repeated AI errors")
-                continue
-            if on_progress:
-                on_progress(f"AI review: {fa.file_path}", i + 1, total)
-
-            abs_path = repo_path_obj / fa.file_path
-            content = read_file_content(abs_path)
-            if content is None:
-                self._skip_ai(fa, "file could not be read")
-                continue
+        abs_path = repo_path_obj / fa.file_path
+        content = read_file_content(abs_path)
+        if content is None:
+            return "not_reviewed", "file could not be read"
+        try:
             context = ""
             if self.cross_file_context:
                 from app.services.context import build_context_for_file
@@ -338,22 +336,54 @@ class CodeAnalyzer:
                     repo_path_obj, abs_path, fa.language, content,
                     max_tokens=self.cross_file_context_max_tokens,
                 )
-            try:
-                result = self.llm.analyze_file(
-                    fa.file_path, fa.language, content, frameworks=self.frameworks, context=context,
-                )
-                error = None if _usable(result) else "AI reply was cut off or unreadable"
-            except Exception as e:
-                error = _describe_ai_error(e)
-            if error:
-                failures_in_a_row += 1
-                fa.ai_status, fa.skip_reason = "failed", error
-                continue
+            result = self.llm.analyze_file(
+                fa.file_path, fa.language, content, frameworks=self.frameworks, context=context,
+            )
+        except Exception as e:
+            return "failed", _describe_ai_error(e)
+        return ("reviewed", result) if _usable(result) else ("failed", "AI reply was cut off or unreadable")
 
-            failures_in_a_row = 0
-            built = [self._build_llm_issue(d, fa.file_path, coverage) for d in result["issues"]]
-            self._add_llm_issues(fa, [x for x in built if x], all_issues, coverage)
-            fa.summary = str(result.get("summary") or "")
+    def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
+        """One AI call per file, several at a time. A failed call is recorded and the scan goes on."""
+        lock = threading.Lock()
+        failures_in_a_row = 0
+
+        def review(fa: FileAnalysis) -> tuple[str, Any]:
+            nonlocal failures_in_a_row
+            if self.cancel_event and self.cancel_event.is_set():
+                return "not_reviewed", "cancelled"
+            with lock:
+                if failures_in_a_row >= _MAX_CONSECUTIVE_AI_FAILURES:
+                    return "not_reviewed", "stopped after repeated AI errors"
+            status, detail = self._ask_ai(repo_path_obj, fa)
+            with lock:
+                if status == "failed":
+                    failures_in_a_row += 1
+                elif status == "reviewed" and failures_in_a_row < _MAX_CONSECUTIVE_AI_FAILURES:
+                    failures_in_a_row = 0
+            return status, detail
+
+        total = len(candidates)
+        if on_progress:
+            on_progress("AI review", 0, total)
+        with ThreadPoolExecutor(max_workers=self.ai_concurrency) as pool:
+            futures = {pool.submit(review, fa): fa for fa in candidates}
+            for done, future in enumerate(as_completed(futures), 1):
+                if on_progress:
+                    on_progress(f"AI review: {futures[future].file_path}", done, total)
+        self._check_cancel()
+
+        # In the order sent, so that the same replies always give the same report.
+        for future, fa in futures.items():
+            status, detail = future.result()
+            if status == "not_reviewed":
+                self._skip_ai(fa, detail)
+            elif status == "failed":
+                fa.ai_status, fa.skip_reason = "failed", detail
+            else:
+                built = [self._build_llm_issue(d, fa.file_path, coverage) for d in detail["issues"]]
+                self._add_llm_issues(fa, [x for x in built if x], all_issues, coverage)
+                fa.summary = str(detail.get("summary") or "")
 
         return self._synthesize(file_analyses, all_issues, coverage, on_progress, total)
 

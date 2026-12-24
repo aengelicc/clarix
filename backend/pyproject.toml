@@ -77,12 +77,6 @@ ignore = [
     "UP042", # str+Enum subclass — forward-looking deprecation, not yet a bug
 ]
 
-[tool.ruff.lint.per-file-ignores]
-# analysis.py has post-class imports to break a circular dependency
-# between the module's exception type and its imports. Leaving them as
-# E402 is the simpler and clearer pattern here.
-"app/api/analysis.py" = ["E402"]
-
 [tool.ruff.lint.isort]
 known-first-party = ["app", "clarix_cli"]
 

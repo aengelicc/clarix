@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 from git import Repo
 
+from app.services.database import clones_dir
+
 
 class IngestionError(ValueError):
     """The source cannot be scanned. The message is safe to show to the caller."""
@@ -51,7 +53,12 @@ def _clone_env(clone_url: str, pat: str | None) -> dict[str, str]:
     """
     from app.core.config import settings
 
-    env = {"GIT_TERMINAL_PROMPT": "0"}
+    env = {
+        "GIT_TERMINAL_PROMPT": "0",
+        # Give up when less than 1 KB/s arrives for five minutes, instead of hanging.
+        "GIT_HTTP_LOW_SPEED_LIMIT": "1000",
+        "GIT_HTTP_LOW_SPEED_TIME": "300",
+    }
     netloc = urlparse(clone_url).netloc
     if pat and netloc in _hosts(settings.github_token_hosts):
         credentials = base64.b64encode(f"x-access-token:{pat}".encode()).decode()
@@ -66,7 +73,7 @@ def _clone_env(clone_url: str, pat: str | None) -> dict[str, str]:
 
 def clone_repo(url: str, pat: str | None = None) -> str:
     clone_url = normalize_repo_url(url)
-    temp_dir = tempfile.mkdtemp(prefix="clarix_")
+    temp_dir = tempfile.mkdtemp(prefix="clarix_", dir=clones_dir())
     try:
         Repo.clone_from(clone_url, temp_dir, depth=1, single_branch=True, env=_clone_env(clone_url, pat))
         return temp_dir
@@ -105,12 +112,14 @@ class RepoIngestor:
     temp_clone_path: str | None
     source_type: str | None
     repo_name: str | None
+    commit: str | None
 
     def __init__(self, github_pat: str | None = None):
         self.github_pat = github_pat
         self.temp_clone_path = None
         self.source_type = None
         self.repo_name = None
+        self.commit = None
 
     def ingest(self, source: str) -> tuple:
         if is_remote(source):
@@ -118,6 +127,8 @@ class RepoIngestor:
             self.repo_name = urlparse(source.strip()).path.strip("/").removesuffix(".git") or "unknown_repo"
             self.temp_clone_path = clone_repo(source, self.github_pat)
             repo_path = self.temp_clone_path
+            with Repo(repo_path) as repo:
+                self.commit = repo.head.commit.hexsha if repo.head.is_valid() else None
         else:
             self.source_type = "local"
             repo_path = validate_local_path(source)

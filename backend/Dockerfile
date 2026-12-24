@@ -45,6 +45,10 @@ COPY --from=deps /app/clarix_cli/ ./clarix_cli/
 COPY entrypoint.sh /usr/local/bin/clarix-docker
 RUN chmod +x /usr/local/bin/clarix-docker
 
+# Scans, reports and AI replies. Mount a volume here to keep them.
+RUN mkdir /data && chown clarix:clarix /data && chmod 700 /data
+ENV DATA_DIR=/data
+
 USER clarix
 
 ENV PORT=8000
