@@ -123,6 +123,18 @@ def test_scanners_do_not_get_clarix_keys(tmp_path, fake, monkeypatch):
     assert runs["gitleaks"].status == "completed"
 
 
+@posix
+def test_a_program_in_the_scanned_folder_is_never_used_as_a_scanner(tmp_path, monkeypatch):
+    planted = tmp_path / "gitleaks"
+    planted.write_text("#!/bin/sh\n")
+    planted.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", "."]))
+    assert SCANNERS["gitleaks"].command() is None
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert SCANNERS["gitleaks"].command() == [str(planted)]
+
+
 # --- scanners that do not work ---------------------------------------------------
 
 

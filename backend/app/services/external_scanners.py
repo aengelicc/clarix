@@ -50,6 +50,23 @@ _ENVIRONMENT = {
 _JS_IGNORE = re.compile(rb"(nos)e(m)|(njsscan-ignor)e", re.IGNORECASE)
 
 
+def _find_program(name: str) -> str | None:
+    """Like shutil.which, but never looks in the current folder.
+
+    On Windows shutil.which starts there, and that folder can be the untrusted
+    repository, which could contain its own gitleaks.exe.
+    """
+    endings = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if sys.platform == "win32" else [""]
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isabs(folder):
+            continue
+        for ending in endings:
+            path = os.path.join(folder, name + ending)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+    return None
+
+
 class ScannerError(Exception):
     """The scanner did not finish. The message is safe to show."""
 
@@ -78,7 +95,7 @@ class Scanner:
     ok_codes: tuple[int, ...] = (0, 1)
 
     def command(self) -> list[str] | None:
-        path = shutil.which(self.id)
+        path = _find_program(self.id)
         if path:
             return [path]
         if self.id == "bandit" and importlib.util.find_spec("bandit"):
@@ -393,7 +410,8 @@ def _environment(command: list[str]) -> dict[str, str]:
 def _kill(process: subprocess.Popen) -> None:
     """Stop the scanner and everything it started."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
+        taskkill = os.path.join(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
+        subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
     else:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
