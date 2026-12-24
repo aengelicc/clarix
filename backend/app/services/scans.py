@@ -13,7 +13,6 @@ import traceback
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
 
 from app.core.config import settings
 from app.core.models import AnalyzeRequest, ProjectReport, ScanSummary
@@ -46,11 +45,19 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _update(scan_id: str, **columns: Any) -> None:
-    columns["updated_at"] = _now()
-    assignments = ", ".join(f"{name} = :{name}" for name in columns)
+def _set_status(scan_id: str, status: str, error: str | None = None) -> None:
     with database.connect() as db:
-        db.execute(f"UPDATE scans SET {assignments} WHERE id = :id", {**columns, "id": scan_id})
+        db.execute("UPDATE scans SET status = ?, error = ?, updated_at = ? WHERE id = ?",
+                   (status, error, _now(), scan_id))
+
+
+def _save_report(scan_id: str, report: ProjectReport) -> None:
+    with database.connect() as db:
+        db.execute(
+            "UPDATE scans SET status = 'completed', error = NULL, updated_at = ?, "
+            "repo_name = ?, report = ?, ai_unfinished = ? WHERE id = ?",
+            (_now(), report.repo_name, report.model_dump_json(), _needs_ai_retry(report), scan_id),
+        )
 
 
 def _needs_ai_retry(report: ProjectReport) -> bool:
@@ -68,19 +75,17 @@ def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
             if job.cancel.is_set():
                 raise ScanCancelled
             job.message = "Waiting for another scan to finish..."
-        _update(scan_id, status="running")
+        _set_status(scan_id, "running")
         report = run_analysis(request, cancel_event=job.cancel, on_progress=on_progress)
-        _update(scan_id, status="completed", repo_name=report.repo_name, report=report.model_dump_json(),
-                ai_unfinished=_needs_ai_retry(report))
+        _save_report(scan_id, report)
     except ScanCancelled:
-        _update(scan_id, status="cancelled")
+        _set_status(scan_id, "cancelled")
     except ScanError as e:
-        _update(scan_id, status="failed", error=str(e))
+        _set_status(scan_id, "failed", str(e))
     except Exception:
         print(f"[scan {scan_id}] failed", flush=True)
         traceback.print_exc()
-        _update(scan_id, status="failed",
-                error="The scan failed due to an internal error. Check server logs for details.")
+        _set_status(scan_id, "failed", "The scan failed due to an internal error. Check server logs for details.")
     finally:
         if has_slot:
             _slots.release()
@@ -95,7 +100,7 @@ def _launch(scan_id: str, request: AnalyzeRequest) -> None:
             raise ScanBusy
         _jobs[scan_id] = job
     try:
-        _update(scan_id, status="queued", error=None)
+        _set_status(scan_id, "queued")
         # A daemon thread, so that stopping the server never waits for a scan.
         # The next start marks the scan as interrupted.
         threading.Thread(target=_run, args=(scan_id, request, job), daemon=True).start()
