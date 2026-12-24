@@ -1,6 +1,8 @@
 import { useState, useCallback, useRef } from 'react';
+import { apiFetch, errorMessage } from '../lib/api';
 
-const API_URL = '/api';
+const TIMEOUT_MESSAGE =
+  'Analysis timed out (15 min limit). Try Static only, or lower the number of files for AI review in Analysis Settings.';
 
 export function useAnalysis() {
   const [report, setReport] = useState(null);
@@ -10,41 +12,47 @@ export function useAnalysis() {
   const abortControllerRef = useRef(null);
   const userCancelledRef = useRef(false);
   const timeoutRef = useRef(null);
+  const timedOutRef = useRef(false);
   const jobIdRef = useRef(null);
 
-  const cancel = useCallback(async () => {
-    userCancelledRef.current = true;
+  // Tell the server to stop, so that it makes no more AI calls, then hang up.
+  const stop = useCallback(async () => {
     clearTimeout(timeoutRef.current);
     try {
-      await fetch(`${API_URL}/analyze/cancel`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ job_id: jobIdRef.current }),
-      });
+      if (jobIdRef.current) {
+        await apiFetch('/analyze/cancel', {
+          method: 'POST',
+          body: JSON.stringify({ job_id: jobIdRef.current }),
+        });
+      }
     } catch {}
     abortControllerRef.current?.abort();
   }, []);
 
+  const cancel = useCallback(() => {
+    userCancelledRef.current = true;
+    return stop();
+  }, [stop]);
+
   const analyze = useCallback(async (source, sourceType, config = {}) => {
     userCancelledRef.current = false;
+    timedOutRef.current = false;
     jobIdRef.current = null;
     abortControllerRef.current = new AbortController();
-    timeoutRef.current = setTimeout(() => abortControllerRef.current?.abort(), 900000);
+    timeoutRef.current = setTimeout(() => { timedOutRef.current = true; stop(); }, 900000);
     setLoading(true);
     setError(null);
     setProgress('Initializing analysis...');
 
     try {
-      const response = await fetch(`${API_URL}/analyze/stream`, {
+      const response = await apiFetch('/analyze/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source, source_type: sourceType, ...config }),
         signal: abortControllerRef.current.signal,
       });
 
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.detail || `Server error ${response.status}`);
+        throw new Error(await errorMessage(response, `Server error ${response.status}`));
       }
 
       const reader = response.body.getReader();
@@ -82,6 +90,7 @@ export function useAnalysis() {
               }
               completed = true;
             } else if (event.type === 'cancelled') {
+              if (timedOutRef.current) setError(TIMEOUT_MESSAGE);
               completed = true;
             } else if (event.type === 'error') {
               setError(event.message || 'An unknown error occurred.');
@@ -101,7 +110,7 @@ export function useAnalysis() {
       }
     } catch (err) {
       if (err.name === 'AbortError' && !userCancelledRef.current) {
-        setError('Analysis timed out (15 min limit). Try enabling Static analysis only, or reduce Max Files in settings.');
+        setError(TIMEOUT_MESSAGE);
       } else if (err.name !== 'AbortError') {
         setError(err.message || 'Unknown error');
       }
@@ -109,7 +118,7 @@ export function useAnalysis() {
       clearTimeout(timeoutRef.current);
       setLoading(false);
     }
-  }, []);
+  }, [stop]);
 
   const clear = useCallback(() => {
     setReport(null);

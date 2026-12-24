@@ -14,13 +14,28 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-sonnet-4-6"
     github_pat: str | None = None
 
-    # When set, all API endpoints require "Authorization: Bearer <token>"
+    # When set, all API endpoints require "Authorization: Bearer <token>".
+    # When unset, only requests from this machine are accepted.
     api_secret_token: str | None = None
 
-    # Comma-separated list of allowed local base paths (empty = no restriction)
+    # Accept requests without a token from other addresses too. Only for setups
+    # where the port itself is reachable from this machine alone, such as the
+    # bundled docker-compose.yml.
+    allow_unauthenticated: bool = False
+
+    # Comma-separated list of local base paths that may be scanned. When empty,
+    # requests from this machine may scan any path and others may scan none.
     allowed_local_paths: str | None = None
 
-    # Analysis limits
+    # Comma-separated hosts that repositories may be cloned from, and the subset
+    # that the GitHub token may be sent to.
+    allowed_git_hosts: str = "github.com,gitlab.com,bitbucket.org"
+    github_token_hosts: str = "github.com"
+
+    # Static scan limit. Larger source files are reported as not scanned.
+    max_static_file_size_kb: int = 5120
+
+    # AI review limits. Static rules still run on files beyond these.
     max_files: int = 100
     max_file_size_kb: int = 500
     max_file_tokens: int = 8000

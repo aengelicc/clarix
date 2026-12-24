@@ -69,11 +69,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument(
         "--max-files", type=int, default=None,
-        help="Override MAX_FILES (default uses server config).",
+        help="Scan at most this many files (default: all). The rest are reported as not scanned.",
     )
     scan.add_argument(
         "--max-file-size-kb", type=int, default=None,
-        help="Override MAX_FILE_SIZE_KB.",
+        help="Largest file to scan (default: MAX_STATIC_FILE_SIZE_KB). Larger ones are reported as not scanned.",
+    )
+    scan.add_argument(
+        "--exclude", action="append", default=[], metavar="PATTERN",
+        help="Leave out files matching this .gitignore-style pattern. Repeat for more. "
+             "The report lists them as not scanned.",
     )
     scan.add_argument(
         "--include-hidden", action="store_true",
@@ -107,14 +112,6 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _all_issues(report) -> list:
-    issues = list(getattr(report, "security_findings", []) or [])
-    for fa in (getattr(report, "file_analyses", []) or []):
-        issues.extend(fa.issues or [])
-    issues.extend(getattr(report, "project_level_issues", []) or [])
-    return issues
-
-
 def _filter_issues(issues, min_severity: str) -> list:
     threshold = SEVERITY_RANK[min_severity]
     return [i for i in issues if SEVERITY_RANK.get(i.severity.value, 0) >= threshold]
@@ -138,6 +135,8 @@ def _format_text(report, issues, *, use_color: bool) -> str:
     lines.append(f"{c_bold}Clarix scan: {report.repo_name}{c_reset}")
     lines.append(f"{c_dim}files analyzed: {(report.metadata or {}).get('total_files_analyzed', 0)}  "
                  f"issues shown: {len(issues)}{c_reset}")
+    for note in (report.coverage.notes if report.coverage else []):
+        lines.append(f"{c_yellow}not checked: {note}{c_reset}")
     lines.append("")
 
     if not issues:
@@ -184,17 +183,11 @@ def _format_sarif(report, issues) -> str:
     from app.services.sarif import build_sarif
     # Build SARIF from a synthetic report containing only the filtered issues.
     # Easier: use the report but pre-filter by replacing the lists.
-    report.security_findings = [i for i in issues if i in (report.security_findings or [])]
-    report.file_analyses = [
-        fa for fa in (report.file_analyses or [])
-        if any(id(i) in {id(x) for x in issues} for i in (fa.issues or []))
-    ]
+    keep = {id(i) for i in issues}
+    report.security_findings = [i for i in report.security_findings if id(i) in keep]
     for fa in report.file_analyses:
-        keep = {id(x) for x in issues}
-        fa.issues = [i for i in (fa.issues or []) if id(i) in keep]
-    report.project_level_issues = [
-        i for i in issues if i in (report.project_level_issues or [])
-    ]
+        fa.issues = [i for i in fa.issues if id(i) in keep]
+    report.project_level_issues = [i for i in report.project_level_issues if id(i) in keep]
     return json.dumps(build_sarif(report), ensure_ascii=False)
 
 
@@ -202,45 +195,51 @@ def _run_scan(args: argparse.Namespace) -> int:
     """Execute the `scan` subcommand. Returns the desired process exit code."""
     from app.core.config import settings  # local import — keep CLI importable without app init
     from app.services.analyzer import CodeAnalyzer
-    from app.services.file_utils import get_repo_files
+    from app.services.file_utils import discover_files, no_files_message
+    from app.services.sarif import all_issues
 
     path = Path(args.path).resolve()
     if not path.exists() or not path.is_dir():
         print(f"error: path does not exist or is not a directory: {path}", file=sys.stderr)
         return EXIT_USAGE
 
-    max_files = args.max_files if args.max_files is not None else settings.max_files
-    max_size = args.max_file_size_kb if args.max_file_size_kb is not None else settings.max_file_size_kb
+    max_size = args.max_file_size_kb if args.max_file_size_kb is not None else settings.max_static_file_size_kb
 
     try:
-        files = get_repo_files(
+        discovery = discover_files(
             str(path),
             max_file_size_kb=max_size,
-            max_files=max_files,
+            max_files=args.max_files,
             include_hidden=args.include_hidden,
+            exclude=args.exclude,
         )
     except Exception as e:
         print(f"error: failed to enumerate files: {e}", file=sys.stderr)
         return EXIT_SCAN_ERROR
 
-    if not files:
-        print("error: no analyzable code files found in the path.", file=sys.stderr)
+    if not discovery.files:
+        print(f"error: {no_files_message(discovery)}", file=sys.stderr)
         return EXIT_SCAN_ERROR
 
     analyzer = CodeAnalyzer(llm_client=None)  # CLI is static-only by design
     try:
         report = analyzer.analyze_repo(
             repo_path=str(path),
-            files=files,
+            files=discovery.files,
             repo_name=path.name,
             source_type="local",
             mode="static",
+            discovery=discovery,
         )
     except Exception as e:
         print(f"error: scan failed: {e}", file=sys.stderr)
         return EXIT_SCAN_ERROR
 
-    issues = _filter_issues(_all_issues(report), args.severity_threshold)
+    issues = _filter_issues(all_issues(report), args.severity_threshold)
+
+    if args.output or args.format != "text":
+        for note in (report.coverage.notes if report.coverage else []):
+            print(f"warning: {note}", file=sys.stderr)
 
     if args.format == "text":
         text = _format_text(report, issues, use_color=sys.stdout.isatty() and not args.no_color)

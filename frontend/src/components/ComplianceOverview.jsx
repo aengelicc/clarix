@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle, XCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { CheckCircle, HelpCircle, XCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
 
 const SEV_COLORS = {
   critical: 'text-red-600',
@@ -14,6 +14,21 @@ const SEV_BORDER = {
   medium: 'border-yellow-300 bg-yellow-50',
   low: 'border-blue-300 bg-blue-50',
 };
+
+// A scan can show a problem but cannot prove a control is met, so nothing here
+// says "pass". Reports from older versions used "pass"; treat it as unknown.
+const STATUS = {
+  no_findings: { label: 'No findings', card: 'border-green-200 bg-green-50', badge: 'bg-green-100 text-green-700' },
+  incomplete: { label: 'Incomplete: not everything was checked', card: 'border-amber-200 bg-amber-50', badge: 'bg-amber-100 text-amber-800' },
+  not_checked: { label: 'Not checked', card: 'border-slate-200 bg-slate-50', badge: 'bg-slate-200 text-slate-700' },
+};
+const statusOf = (item) => STATUS[item.status] || STATUS.not_checked;
+
+function summarize(checklist) {
+  if (checklist.some((i) => i.status === 'fail')) return { label: 'At Risk', card: 'border-red-200 bg-red-50', text: 'text-red-600' };
+  if (checklist.every((i) => i.status === 'no_findings')) return { label: 'No Findings', card: 'border-green-200 bg-green-50', text: 'text-green-600' };
+  return { label: 'Incomplete', card: 'border-amber-200 bg-amber-50', text: 'text-amber-700' };
+}
 
 const FRAMEWORKS = [
   { key: 'hipaa', label: 'HIPAA', color: 'teal', disclaimer: 'This assessment identifies technical indicators of potential HIPAA Security Rule gaps. It is not a substitute for a formal risk analysis by a qualified professional.' },
@@ -44,15 +59,16 @@ function ChecklistPanel({ checklist, framework }) {
   }
 
   const failing = checklist.filter(i => i.status === 'fail');
+  const summary = summarize(checklist);
   const totalFindings = checklist.reduce((sum, i) => sum + i.findings_count, 0);
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className={`card text-center ${failing.length > 0 ? 'border-red-200 bg-red-50' : 'border-green-200 bg-green-50'}`}>
+        <div className={`card text-center ${summary.card}`}>
           <p className="text-sm text-slate-600 mb-1">Compliance Status</p>
-          <p className={`text-2xl font-bold ${failing.length > 0 ? 'text-red-600' : 'text-green-600'}`}>
-            {failing.length > 0 ? 'At Risk' : 'No Issues Found'}
+          <p className={`text-2xl font-bold ${summary.text}`}>
+            {summary.label}
           </p>
         </div>
         <div className="card text-center">
@@ -76,13 +92,15 @@ function ChecklistPanel({ checklist, framework }) {
               className={`rounded-lg border p-4 ${
                 item.status === 'fail'
                   ? (SEV_BORDER[item.worst_severity] || 'border-orange-300 bg-orange-50')
-                  : 'border-green-200 bg-green-50'
+                  : statusOf(item).card
               }`}
             >
               <div className="flex items-start gap-3">
                 <div className="shrink-0 mt-0.5">
-                  {item.status === 'pass' ? (
+                  {item.status === 'no_findings' ? (
                     <CheckCircle size={20} className="text-green-600" />
+                  ) : item.status !== 'fail' ? (
+                    <HelpCircle size={20} className={item.status === 'incomplete' ? 'text-amber-600' : 'text-slate-400'} />
                   ) : item.worst_severity === 'critical' ? (
                     <XCircle size={20} className="text-red-600" />
                   ) : (
@@ -93,11 +111,11 @@ function ChecklistPanel({ checklist, framework }) {
                   <div className="flex items-center gap-2 flex-wrap mb-1">
                     <span className="text-xs font-mono font-bold text-slate-600">{item.section}</span>
                     <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                      item.status === 'pass'
-                        ? 'bg-green-100 text-green-700'
-                        : 'bg-red-100 text-red-700'
+                      item.status === 'fail' ? 'bg-red-100 text-red-700' : statusOf(item).badge
                     }`}>
-                      {item.status === 'pass' ? 'PASS' : `FAIL — ${item.findings_count} finding${item.findings_count !== 1 ? 's' : ''}`}
+                      {item.status === 'fail'
+                        ? `FAIL — ${item.findings_count} finding${item.findings_count !== 1 ? 's' : ''}`
+                        : statusOf(item).label}
                     </span>
                     {item.worst_severity && item.status === 'fail' && (
                       <span className={`text-xs font-medium capitalize ${SEV_COLORS[item.worst_severity]}`}>
@@ -133,6 +151,9 @@ export default function ComplianceOverview({ report }) {
     const list = checklistMap[key] || [];
     const failing = list.filter(i => i.status === 'fail').length;
     if (!list.length) return null;
+    if (!failing && list.some(i => i.status !== 'no_findings')) {
+      return <span className="ml-1.5 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full font-semibold">?</span>;
+    }
     return failing > 0
       ? <span className="ml-1.5 text-xs bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full font-semibold">{failing}</span>
       : <span className="ml-1.5 text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full">✓</span>;

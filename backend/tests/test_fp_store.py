@@ -283,7 +283,7 @@ def test_analyzer_unmarked_issues_pass_through():
 @pytest.fixture
 def client():
     from app.main import app
-    return TestClient(app)
+    return TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000))
 
 
 def test_api_list_empty(client):

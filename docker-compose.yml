@@ -2,14 +2,22 @@ services:
   backend:
     build: ./backend
     env_file: ./backend/.env
+    # Both ports are open to this machine only, so no access token is needed.
+    # To open Clarix to other machines, set API_SECRET_TOKEN in backend/.env
+    # first, then remove 127.0.0.1 from the frontend port and serve it over HTTPS.
+    environment:
+      ALLOW_UNAUTHENTICATED: "true"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    # To scan local folders, mount them and list the mount point, for example:
+    #   volumes: ["/path/to/projects:/projects:ro"]
+    # with ALLOWED_LOCAL_PATHS=/projects in backend/.env
     restart: unless-stopped
 
   frontend:
     build: ./frontend
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     depends_on:
       - backend
     restart: unless-stopped

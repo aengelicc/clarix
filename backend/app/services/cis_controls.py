@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app.core.models import SEVERITY_ORDER, ComplianceChecklistItem, Issue, Severity
 from app.services.scanner_common import scan_rules
+from app.services.sql_pattern import SQL_STRING_BUILDING_PATTERN
 
 # (name, pattern, severity, cis_ref, recommendation)
 CIS_PATTERNS = [
@@ -129,7 +130,7 @@ CIS_PATTERNS = [
     # --- Control 16: Application Software Security -----------------------
     (
         "SQL Injection — String Concatenation",
-        r'(?i)(?:cursor\.execute|\.execute|\.raw)\s*\(\s*["\'].*?(?:SELECT|INSERT|UPDATE|DELETE).*?(%s|%d|\+\s*\w)',
+        SQL_STRING_BUILDING_PATTERN,
         Severity.CRITICAL,
         "CIS v8 16.10 (IG2)",
         "String-formatted SQL queries are injection-prone. Use parameterised queries or an ORM's bound parameters.",
@@ -263,7 +264,7 @@ def build_cis_checklist(all_issues: list[Issue]) -> list[ComplianceChecklistItem
             title=item["title"],
             description=item["description"],
             findings_count=len(relevant),
-            status="fail" if relevant else "pass",
+            status="fail" if relevant else "no_findings",
             worst_severity=SEVERITY_ORDER[worst_idx] if worst_idx >= 0 else None,
         ))
     return checklist

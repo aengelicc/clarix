@@ -128,7 +128,7 @@
   {
     "id": "sec-danger-000",
     "name": "Use of eval() can lead to arbitrary code execution.",
-    "pattern": "\beval\\s*\\(",
+    "pattern": "(?<![\\w.])eval\\s*\\(",
     "severity": "high",
     "description": "Use of eval() can lead to arbitrary code execution.",
     "recommendation": "Review this code path and sanitize all inputs. Consider safer alternatives.",
@@ -142,7 +142,7 @@
   {
     "id": "sec-danger-001",
     "name": "Use of exec() can lead to arbitrary code execution.",
-    "pattern": "\bexec\\s*\\(",
+    "pattern": "(?<![\\w.])exec\\s*\\(",
     "severity": "high",
     "description": "Use of exec() can lead to arbitrary code execution.",
     "recommendation": "Review this code path and sanitize all inputs. Consider safer alternatives.",
@@ -212,7 +212,7 @@
   {
     "id": "sec-danger-006",
     "name": "User input passed to eval() is a critical security risk.",
-    "pattern": "input\\s*\\([^)]*\\)\\s*\beval\b",
+    "pattern": "input\\s*\\([^)]*\\)\\s*\\beval\\b",
     "severity": "critical",
     "description": "User input passed to eval() is a critical security risk.",
     "recommendation": "Review this code path and sanitize all inputs. Consider safer alternatives.",
@@ -254,7 +254,7 @@
   {
     "id": "sec-danger-009",
     "name": "eval() is dangerous and should be avoided.",
-    "pattern": "\beval\\s*\\(",
+    "pattern": "(?<![\\w.])eval\\s*\\(",
     "severity": "high",
     "description": "eval() is dangerous and should be avoided.",
     "recommendation": "Review this code path and sanitize all inputs. Consider safer alternatives.",
@@ -324,7 +324,7 @@
   {
     "id": "sec-danger-014",
     "name": "eval() is dangerous and should be avoided.",
-    "pattern": "\beval\\s*\\(",
+    "pattern": "(?<![\\w.])eval\\s*\\(",
     "severity": "high",
     "description": "eval() is dangerous and should be avoided.",
     "recommendation": "Review this code path and sanitize all inputs. Consider safer alternatives.",
@@ -408,7 +408,7 @@
   {
     "id": "sec-danger-020",
     "name": "eval in shell scripts is dangerous.",
-    "pattern": "\beval\\s",
+    "pattern": "\\beval\\s",
     "severity": "high",
     "description": "eval in shell scripts is dangerous.",
     "recommendation": "Review this code path and sanitize all inputs. Consider safer alternatives.",
@@ -464,7 +464,7 @@
   {
     "id": "hipaa-003",
     "name": "Potential SQL Injection",
-    "pattern": "(?i)(cursor\\.execute|\\.execute)\\s*\\(\\s*[\"\\'].*?(SELECT|INSERT|UPDATE|DELETE).*?(%s|%d|\\+\\s*\\w)",
+    "pattern": "(?i)(?:\\b[rb]?f[rb]?(\\\"{3}|'{3}|\"|')\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)(?:(?!\\1).)*?\\{|(\\\"{3}|'{3}|\"|')\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)(?:(?!\\2).)*\\2\\s*(?:\\+\\s*[\\w(]|%\\s*[\\w(]|\\.format\\s*\\(|\\.\\s*\\$)|`\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)[^`]*?\\$\\{)",
     "severity": "high",
     "description": "Potential SQL Injection — §164.312(a)(1) — Access Control.",
     "recommendation": "Use parameterized queries. SQL injection on a patient database constitutes unauthorized ePHI access.",
@@ -1192,7 +1192,7 @@
   {
     "id": "owasp-008",
     "name": "SQL Injection — String Concatenation in Query",
-    "pattern": "(?i)(cursor\\.execute|\\.execute|\\.raw)\\s*\\(\\s*[\"\\'].*?(SELECT|INSERT|UPDATE|DELETE).*?(%s|%d|\\+\\s*\\w)",
+    "pattern": "(?i)(?:\\b[rb]?f[rb]?(\\\"{3}|'{3}|\"|')\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)(?:(?!\\1).)*?\\{|(\\\"{3}|'{3}|\"|')\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)(?:(?!\\2).)*\\2\\s*(?:\\+\\s*[\\w(]|%\\s*[\\w(]|\\.format\\s*\\(|\\.\\s*\\$)|`\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)[^`]*?\\$\\{)",
     "severity": "critical",
     "description": "SQL Injection — String Concatenation in Query — A03:2021 — Injection.",
     "recommendation": "String-formatted SQL queries are injection-prone. Use parameterized queries or an ORM's bound parameters.",
@@ -1668,7 +1668,7 @@
   {
     "id": "cis-015",
     "name": "SQL Injection — String Concatenation",
-    "pattern": "(?i)(?:cursor\\.execute|\\.execute|\\.raw)\\s*\\(\\s*[\"\\'].*?(?:SELECT|INSERT|UPDATE|DELETE).*?(%s|%d|\\+\\s*\\w)",
+    "pattern": "(?i)(?:\\b[rb]?f[rb]?(\\\"{3}|'{3}|\"|')\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)(?:(?!\\1).)*?\\{|(\\\"{3}|'{3}|\"|')\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)(?:(?!\\2).)*\\2\\s*(?:\\+\\s*[\\w(]|%\\s*[\\w(]|\\.format\\s*\\(|\\.\\s*\\$)|`\\s*(?:SELECT\\s[^\"'`]+?\\sFROM\\s|INSERT\\s+INTO\\s|UPDATE\\s[^\"'`]+?\\sSET\\s|DELETE\\s+FROM\\s)[^`]*?\\$\\{)",
     "severity": "critical",
     "description": "SQL Injection — String Concatenation — CIS v8 16.10 (IG2).",
     "recommendation": "String-formatted SQL queries are injection-prone. Use parameterised queries or an ORM's bound parameters.",

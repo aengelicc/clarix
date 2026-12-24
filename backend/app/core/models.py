@@ -39,12 +39,21 @@ class Issue(BaseModel):
     compliance_ref: str | None = None
 
 
+# What a checklist entry can say. None of these means "compliant": a scan can
+# show a problem, but cannot prove that a control is met.
+#   fail         at least one finding
+#   no_findings  every mapped rule ran on every source file and found nothing
+#   incomplete   nothing found, but some rules were off or some files unchecked
+#   not_checked  no enabled rule maps to this control, or no file was scanned
+ChecklistStatus = Literal["fail", "no_findings", "incomplete", "not_checked"]
+
+
 class HipaaChecklistItem(BaseModel):
     section: str
     title: str
     description: str
     findings_count: int
-    status: str  # "pass" or "fail"
+    status: str  # see ChecklistStatus
     worst_severity: str | None = None
 
 
@@ -54,7 +63,7 @@ class ComplianceChecklistItem(BaseModel):
     title: str
     description: str
     findings_count: int = 0
-    status: str = "pass"  # "pass" or "fail"
+    status: str = "not_checked"  # see ChecklistStatus
     worst_severity: str | None = None
 
 
@@ -65,8 +74,42 @@ class FileAnalysis(BaseModel):
     issues: list[Issue] = Field(default_factory=list)
     summary: str = ""
     token_count: int = 0
-    analyzed: bool = True
+    analyzed: bool = True  # static rules ran on this file
+    ai_status: Literal["not_requested", "reviewed", "failed", "not_reviewed"] = "not_requested"
     skip_reason: str | None = None
+
+
+class UncheckedFile(BaseModel):
+    path: str
+    reason: str
+
+
+class AICoverage(BaseModel):
+    requested: bool = False
+    files_reviewed: int = 0
+    files_failed: list[UncheckedFile] = Field(default_factory=list)
+    files_not_reviewed: list[UncheckedFile] = Field(default_factory=list)
+    findings_dropped: int = 0  # malformed, or naming a file that was not sent
+    architecture_status: Literal["not_run", "completed", "failed"] = "not_run"
+    architecture_files: int = 0
+
+
+class ScanCoverage(BaseModel):
+    """What the scan checked and what it did not."""
+    files_found: int = 0
+    files_scanned: int = 0
+    files_not_scanned: list[UncheckedFile] = Field(default_factory=list)
+    files_partly_scanned: list[UncheckedFile] = Field(default_factory=list)
+    excluded_directories: list[str] = Field(default_factory=list)
+    hidden_files: int = 0
+    gitignored_files: int = 0
+    unsupported_files: int = 0
+    rules_enabled: int = 0
+    rules_total: int = 0
+    findings_suppressed: int = 0
+    ai: AICoverage = Field(default_factory=AICoverage)
+    complete: bool = False
+    notes: list[str] = Field(default_factory=list)  # the gaps above, in words
 
 
 class LanguageBreakdown(BaseModel):
@@ -90,6 +133,7 @@ class ProjectReport(BaseModel):
     soc2_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     owasp_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     cis_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
+    coverage: ScanCoverage | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     generated_at: str = ""
 
@@ -138,8 +182,9 @@ class AnalyzeRequest(BaseModel):
     github_pat: str | None = None
     llm_provider: str | None = None  # "openai" or "anthropic"
     api_key: str | None = None       # overrides server-side env var for this request
-    max_files: int | None = None
-    max_file_size_kb: int | None = None
+    # Limits on AI review only. Static rules run on every source file.
+    max_files: int | None = Field(None, ge=1)
+    max_file_size_kb: int | None = Field(None, ge=1)
     static_only: bool = False  # deprecated — use analysis_mode="static"
     analysis_mode: Literal["static", "per_file", "bundle"] = "per_file"
     # Optional list of compliance frameworks to focus the LLM on. Examples:

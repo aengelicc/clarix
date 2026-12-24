@@ -41,7 +41,7 @@ function ComplianceBadge({ complianceRef }) {
   return <span className={`badge font-mono text-xs ${cls}`}>{label}</span>;
 }
 
-export default function IssueList({ issues, title }) {
+export default function IssueList({ issues, title, notChecked = false }) {
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState(['critical', 'high', 'medium', 'low']);
   const [expandedIssue, setExpandedIssue] = useState(null);
@@ -63,8 +63,12 @@ export default function IssueList({ issues, title }) {
     return (
       <div className="card text-center py-12">
         <FileWarning size={48} className="text-slate-300 mx-auto mb-4" />
-        <h3 className="text-lg font-medium text-slate-900">No {title} Found</h3>
-        <p className="text-slate-500 mt-1">Great news — no issues in this category.</p>
+        <h3 className="text-lg font-medium text-slate-900">{notChecked ? `${title}: Not Checked` : `No ${title} Found`}</h3>
+        <p className="text-slate-500 mt-1">
+          {notChecked
+            ? 'Static rules only look for security issues. Run an AI review to check for these.'
+            : 'No issues in this category among the files that were checked.'}
+        </p>
       </div>
     );
   }

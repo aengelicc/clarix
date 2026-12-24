@@ -25,6 +25,8 @@ class TabErrorBoundary extends Component {
     return this.props.children;
   }
 }
+import CoverageNotice from './CoverageNotice';
+import { apiFetch, errorMessage } from '../lib/api';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
 import FileExplorer from './FileExplorer';
@@ -45,6 +47,7 @@ const TABS = [
 
 export default function Dashboard({ report, onReset }) {
   const [activeTab, setActiveTab] = useState('overview');
+  const aiReviewed = report.coverage?.ai.files_reviewed > 0;
 
   const exportMarkdown = () => {
     const md = generateMarkdown(report);
@@ -58,14 +61,12 @@ export default function Dashboard({ report, onReset }) {
 
   const exportSARIF = async () => {
     try {
-      const resp = await fetch('/api/report/sarif', {
+      const resp = await apiFetch('/report/sarif', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(report),
       });
       if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        alert(`SARIF export failed: ${err.error || resp.statusText}`);
+        alert(`SARIF export failed: ${await errorMessage(resp, resp.statusText)}`);
         return;
       }
       const blob = await resp.blob();
@@ -109,9 +110,9 @@ export default function Dashboard({ report, onReset }) {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <RiskScore score={report.overall_risk_score} />
         <MetricCard 
-          label="Files Analyzed" 
+          label="Files Scanned" 
           value={report.metadata?.total_files_analyzed || 0} 
-          sub={report.metadata?.total_files_skipped ? `${report.metadata.total_files_skipped} skipped` : ''}
+          sub={report.coverage?.files_not_scanned.length ? `${report.coverage.files_not_scanned.length} not scanned` : ''}
         />
         <MetricCard 
           label="Total Issues" 
@@ -123,6 +124,8 @@ export default function Dashboard({ report, onReset }) {
           highlight={report.security_findings?.length > 0}
         />
       </div>
+
+      <CoverageNotice coverage={report.coverage} />
 
       {/* Tabs */}
       <div className="border-b border-slate-200">
@@ -150,9 +153,9 @@ export default function Dashboard({ report, onReset }) {
         <TabErrorBoundary key={activeTab}>
           {activeTab === 'overview' && <ProjectOverview report={report} />}
           {activeTab === 'security' && <IssueList issues={getIssuesByCategory(report, 'security')} title="Security Findings" />}
-          {activeTab === 'bugs' && <IssueList issues={getIssuesByCategory(report, 'bug')} title="Bugs" />}
-          {activeTab === 'performance' && <IssueList issues={getIssuesByCategory(report, 'performance')} title="Performance Issues" />}
-          {activeTab === 'refactoring' && <IssueList issues={getIssuesByCategory(report, 'refactoring')} title="Refactoring Opportunities" />}
+          {activeTab === 'bugs' && <IssueList issues={getIssuesByCategory(report, 'bug')} title="Bugs" notChecked={!aiReviewed} />}
+          {activeTab === 'performance' && <IssueList issues={getIssuesByCategory(report, 'performance')} title="Performance Issues" notChecked={!aiReviewed} />}
+          {activeTab === 'refactoring' && <IssueList issues={getIssuesByCategory(report, 'refactoring')} title="Refactoring Opportunities" notChecked={!aiReviewed} />}
           {activeTab === 'compliance' && <ComplianceOverview report={report} />}
           {activeTab === 'files' && <FileExplorer fileAnalyses={report.file_analyses} />}
           {activeTab === 'rules' && <RulesManager />}
@@ -195,12 +198,37 @@ function downloadFile(content, filename, type) {
   URL.revokeObjectURL(url);
 }
 
+function coverageMarkdown(coverage) {
+  if (!coverage) return '';
+  let md = `## Coverage\n\n`;
+  md += `${coverage.files_scanned} of ${coverage.files_found} source files were scanned with ${coverage.rules_enabled} of ${coverage.rules_total} rules.\n\n`;
+  if (coverage.notes.length) md += `**Not checked**\n\n${coverage.notes.map((n) => `- ${n}`).join('\n')}\n\n`;
+  const lists = [
+    ['Files not scanned', coverage.files_not_scanned],
+    ['Files partly scanned', coverage.files_partly_scanned],
+    ['AI review failed', coverage.ai.files_failed],
+    ['No AI review', coverage.ai.files_not_reviewed],
+  ];
+  lists.forEach(([title, files]) => {
+    if (files.length) md += `**${title}**\n\n${files.map((f) => `- \`${f.path}\`: ${f.reason}`).join('\n')}\n\n`;
+  });
+  const excluded = [
+    coverage.excluded_directories.length && `folders: ${coverage.excluded_directories.join(', ')}`,
+    coverage.hidden_files && `${coverage.hidden_files} hidden files`,
+    coverage.gitignored_files && `${coverage.gitignored_files} files in .gitignore`,
+    coverage.unsupported_files && `${coverage.unsupported_files} files of unsupported types`,
+  ].filter(Boolean);
+  if (excluded.length) md += `Left out by default: ${excluded.join('; ')}.\n\n`;
+  return md;
+}
+
 function generateMarkdown(report) {
   let md = `# Clarix Assessment Report\n\n`;
   md += `**Repository:** \`${report.repo_name}\`  \n`;
   md += `**Risk Score:** ${report.overall_risk_score}/100  \n`;
   md += `**Generated:** ${report.generated_at}\n\n`;
   md += `## Executive Summary\n\n${report.overall_assessment}\n\n`;
+  md += coverageMarkdown(report.coverage);
   md += `## Language Breakdown\n\n| Language | Files | Lines |\n|----------|-------|-------|\n`;
   report.languages?.forEach(l => {
     md += `| ${l.language} | ${l.file_count} | ${l.line_count} |\n`;

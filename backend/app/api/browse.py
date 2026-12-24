@@ -4,6 +4,8 @@ import sys
 
 from fastapi import APIRouter, HTTPException, Request
 
+from app.core.auth import is_local_request
+
 router = APIRouter()
 
 
@@ -25,7 +27,6 @@ def _run_macos_browse() -> dict:
 
 @router.post("/browse-folder")
 def browse_folder(request: Request) -> dict:
-    client_host = request.client.host if request.client else None
-    if client_host not in ("127.0.0.1", "::1", "localhost"):
+    if not is_local_request(request):
         raise HTTPException(status_code=403, detail="Folder browser is only accessible from localhost")
     return _run_macos_browse()

@@ -113,6 +113,9 @@ Install from a local checkout:
 pip install -e .
 clarix scan ./src --format sarif --severity-threshold high --output results.sarif
 
+# Leave files out (.gitignore-style, repeatable); the report lists them as not scanned
+clarix scan ./src --exclude "tests/" --exclude "*.md"
+
 # Or without installing
 python -m clarix_cli scan ./src --format text
 
@@ -140,6 +143,8 @@ docker-compose up --build
 |----------|------------------------|
 | Frontend | http://localhost:3000  |
 | Backend  | http://localhost:8000  |
+
+Both ports are open to your own machine only. To scan local folders, mount them as described in `docker-compose.yml`.
 
 The image is **dual-mode**: `clarix` runs the API by default; `clarix scan|rules|version` runs the CLI.
 
@@ -182,8 +187,33 @@ All backend config lives in `backend/.env`:
 | `OPENAI_API_KEY`     | —                          | Required for LLM analysis with GPT       |
 | `OPENAI_MODEL`       | `gpt-4o`                   | OpenAI model ID                          |
 | `GITHUB_PAT`         | —                          | Personal access token for private repos  |
-| `MAX_FILES`          | `100`                      | Maximum files to scan per analysis       |
-| `MAX_FILE_SIZE_KB`   | `500`                      | Skip files larger than this              |
+| `MAX_FILES`          | `100`                      | Most files sent for AI review            |
+| `MAX_FILE_SIZE_KB`   | `500`                      | Largest file sent for AI review          |
+| `MAX_STATIC_FILE_SIZE_KB` | `5120`                | Largest file the static rules scan       |
+| `API_SECRET_TOKEN`   | —                          | Access token; required to accept requests from other machines |
+| `ALLOW_UNAUTHENTICATED` | `false`                 | Accept requests without a token when the port is only reachable from this machine |
+| `ALLOWED_LOCAL_PATHS` | —                         | Comma-separated folders that may be scanned. Needed for callers on other machines |
+| `ALLOWED_GIT_HOSTS`  | `github.com,gitlab.com,bitbucket.org` | Hosts that repositories may be cloned from |
+| `GITHUB_TOKEN_HOSTS` | `github.com`               | Hosts the GitHub token is sent to (add your GitHub Enterprise host here and above) |
+
+Static rules run on every source file, whatever the AI limits are.
+
+### What a report covers
+
+Every report has a **coverage** section that lists files that were not scanned, rules that were off or timed out, and files where AI review failed. A compliance entry shows one of:
+
+| Status | Meaning |
+|---|---|
+| `fail` | At least one finding |
+| `no_findings` | Every mapped rule ran on every source file and found nothing |
+| `incomplete` | Nothing found, but some rules or files were not checked |
+| `not_checked` | No enabled rule maps to this control |
+
+None of these means "compliant". Dependency folders, hidden files and files in `.gitignore` are left out by default and listed in the report.
+
+### Access
+
+Without `API_SECRET_TOKEN`, the API only answers requests from the machine it runs on. To open it to other machines, set `API_SECRET_TOKEN`, serve it over HTTPS, and enter the token under **Analysis Settings → Server Access Token** in the web UI.
 
 ---
 

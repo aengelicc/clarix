@@ -124,7 +124,10 @@ def test_stats_track_hits_misses_and_stores():
 # ---------------------------------------------------------------------------
 
 
-def _build_client_with_stub_provider():
+REPLY = '{"issues": [], "summary": "ok"}'
+
+
+def _build_client_with_stub_provider(reply: str = REPLY):
     """Build an LLMClient that bypasses the real SDK init and counts provider calls.
 
     Returns (client, messages_stub) where `messages_stub` records every
@@ -145,7 +148,7 @@ def _build_client_with_stub_provider():
             self.call_count += 1
 
             class _Content:
-                text = "fake-response-text"
+                text = reply
 
             class _Message:
                 content = [_Content()]
@@ -166,8 +169,8 @@ def test_call_llm_caches_response_on_second_call():
     r1 = client._call_llm("sys", "user-1", 4096)
     r2 = client._call_llm("sys", "user-1", 4096)  # same args → cache hit
 
-    assert r1 == "fake-response-text"
-    assert r2 == "fake-response-text"
+    assert r1 == REPLY
+    assert r2 == REPLY
     # Provider should have been invoked exactly once.
     assert messages.call_count == 1
 
@@ -197,12 +200,15 @@ def test_analyze_file_returns_cached_result_on_second_call(monkeypatch):
     """End-to-end: analyze_file caches the parsed result via the underlying _call_llm."""
     client, messages = _build_client_with_stub_provider()
 
-    # analyze_file calls _call_llm internally. The stub returns
-    # "fake-response-text" which is not valid JSON, so analyze_file should
-    # return its parse-error fallback dict. We just want to verify that the
-    # second call is a cache hit and so does NOT increment messages.call_count.
     r1 = client.analyze_file("a.py", "python", "x = 1")
     r2 = client.analyze_file("a.py", "python", "x = 1")
 
     assert r1 == r2
     assert messages.call_count == 1
+
+
+def test_cut_off_reply_is_not_cached():
+    client, messages = _build_client_with_stub_provider('{"issues": [{"category": "sec')
+    assert client.analyze_file("a.py", "python", "x = 1")["_failed"]
+    client.analyze_file("a.py", "python", "x = 1")
+    assert messages.call_count == 2

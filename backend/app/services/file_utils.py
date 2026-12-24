@@ -1,5 +1,7 @@
 """File system utilities."""
 import os
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pathspec
@@ -29,6 +31,8 @@ SKIP_DIRS = {
     "htmlcov", ".tox", ".pytest_cache", ".mypy_cache"
 }
 
+EXCLUDED_REASON = "Excluded by the person who ran the scan"
+
 
 def load_gitignore_specs(repo_path: str) -> pathspec.PathSpec | None:
     gitignore_path = Path(repo_path) / ".gitignore"
@@ -52,42 +56,97 @@ def detect_language(file_path: Path) -> str:
     return LANGUAGE_MAP.get(file_path.suffix.lower(), "Unknown")
 
 
-def get_repo_files(repo_path: str, max_file_size_kb: int = 500, max_files: int = 100,
-                   include_hidden: bool = False) -> list[tuple[Path, str, int]]:
+@dataclass
+class Discovery:
+    """What a walk of the repository found, including what it left out."""
+
+    files: list[tuple[Path, str, int]] = field(default_factory=list)
+    # Source files that should have been scanned but will not be: (path, reason).
+    not_scanned: list[tuple[str, str]] = field(default_factory=list)
+    # Left out by design.
+    excluded_directories: list[str] = field(default_factory=list)
+    hidden_files: int = 0
+    gitignored_files: int = 0
+    unsupported_files: int = 0
+
+
+def discover_files(repo_path: str, max_file_size_kb: int, max_files: int | None = None,
+                   include_hidden: bool = False, exclude: Sequence[str] = ()) -> Discovery:
+    """Walk the repository and list every source file, recording what is left out.
+
+    Links that lead outside the repository are never followed: a scanned
+    repository is untrusted and must not be able to pull in other files.
+
+    `exclude` takes .gitignore-style patterns. Matching source files are listed
+    as not scanned, so the report shows what the person chose to leave out.
+    """
     root_path = Path(repo_path).resolve()
     gitignore = load_gitignore_specs(str(root_path))
-    files = []
+    excluded = pathspec.PathSpec.from_lines("gitwildmatch", exclude)
+    found = Discovery()
     for root, dirs, filenames in os.walk(root_path):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.endswith(".egg-info")
-                   and (include_hidden or not d.startswith("."))]
-        for filename in filenames:
-            file_path = Path(root) / filename
-            rel_path = file_path.relative_to(repo_path)
-            rel_str = str(rel_path).replace("\\", "/")
+        base = Path(root)
+        kept = []
+        for d in sorted(dirs):
+            if d in SKIP_DIRS or d.endswith(".egg-info") or (not include_hidden and d.startswith(".")):
+                if d != ".git":
+                    found.excluded_directories.append((base / d).relative_to(root_path).as_posix())
+            else:
+                kept.append(d)
+        dirs[:] = kept
+        for filename in sorted(filenames):
+            file_path = base / filename
+            rel_path = file_path.relative_to(root_path)
+            rel_str = rel_path.as_posix()
             if gitignore and gitignore.match_file(rel_str):
+                found.gitignored_files += 1
                 continue
             if not include_hidden and filename.startswith("."):
+                found.hidden_files += 1
                 continue
             if not is_code_file(file_path):
+                found.unsupported_files += 1
                 continue
-            size = file_path.stat().st_size
+            if excluded.match_file(rel_str):
+                found.not_scanned.append((rel_str, EXCLUDED_REASON))
+                continue
+            try:
+                if not file_path.resolve(strict=True).is_relative_to(root_path):
+                    found.not_scanned.append((rel_str, "Link to a file outside the repository"))
+                    continue
+                if not file_path.is_file():
+                    found.not_scanned.append((rel_str, "Not a regular file"))
+                    continue
+                size = file_path.stat().st_size
+            except (OSError, RuntimeError):
+                found.not_scanned.append((rel_str, "File could not be read"))
+                continue
             if size > max_file_size_kb * 1024:
+                found.not_scanned.append((rel_str, f"Larger than the {max_file_size_kb} KB limit"))
                 continue
-            lang = detect_language(file_path)
-            files.append((rel_path, lang, size))
-            if len(files) >= max_files:
-                break  # inner loop — stops current directory immediately
-        if len(files) >= max_files:
-            break  # outer loop — stops walking further directories
-    return files
+            if max_files is not None and len(found.files) >= max_files:
+                found.not_scanned.append((rel_str, f"Over the {max_files}-file limit"))
+                continue
+            found.files.append((rel_path, detect_language(file_path), size))
+    return found
 
 
-def read_file_content(file_path: Path, max_chars: int = 50000) -> str:
+def no_files_message(discovery: Discovery) -> str:
+    if not discovery.not_scanned:
+        return "No analyzable code files found."
+    path, reason = discovery.not_scanned[0]
+    return f"None of the {len(discovery.not_scanned)} source files could be scanned. First: {path} ({reason})."
+
+
+def read_file_content(file_path: Path) -> str | None:
+    """Return the whole file as text, or None if it cannot be read."""
     try:
-        with open(file_path, encoding="utf-8", errors="ignore") as f:
-            return f.read(max_chars)
-    except Exception as e:
-        return f"[Error reading file: {e}]"
+        data = file_path.read_bytes()
+    except OSError:
+        return None
+    # PowerShell and other Windows tools often write UTF-16.
+    encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    return data.decode(encoding, errors="ignore")
 
 
 def count_lines(content: str) -> int:

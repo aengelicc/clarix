@@ -1,9 +1,10 @@
 """Persistent store for security scanning rules (built-in + custom)."""
 import json
-import re
 import threading
 import uuid
 from pathlib import Path
+
+import regex
 
 from app.core.models import SecurityRule, SecurityRuleCreate, SecurityRuleUpdate
 
@@ -181,20 +182,22 @@ def get_active_rules(scanner: str | None = None, rule_type: str | None = None) -
     return rules
 
 
+# Inputs that tend to trigger catastrophic backtracking. This rejects obvious
+# mistakes early; the per-search timeout in scanner_common is what bounds a
+# rule that gets past it.
+_PROBES = tuple(c * n + "!" for c in ("a", "b", "x", "0", " ", "ab", "a ", "=") for n in (30, 5000))
+
+
 def _validate_pattern(pattern: str) -> None:
     try:
-        compiled = re.compile(pattern)
-    except re.error as exc:
+        compiled = regex.compile(pattern)
+    except regex.error as exc:
         raise ValueError(f"Invalid regex: {exc}") from exc
-    # Test against a pathological input to catch catastrophic backtracking (ReDoS).
-    done = threading.Event()
-    def _probe():
-        compiled.search("a" * 5000)
-        done.set()
-    t = threading.Thread(target=_probe, daemon=True)
-    t.start()
-    if not done.wait(timeout=1.0):
-        raise ValueError("Pattern rejected: timed out on test input (potential ReDoS)")
+    try:
+        for probe in _PROBES:
+            compiled.search(probe, timeout=0.5)
+    except TimeoutError:
+        raise ValueError("Pattern rejected: timed out on test input (potential ReDoS)") from None
 
 
 def add_rule(create: SecurityRuleCreate) -> SecurityRule:

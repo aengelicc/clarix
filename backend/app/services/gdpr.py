@@ -133,7 +133,7 @@ def build_gdpr_checklist(all_issues: list[Issue]) -> list[ComplianceChecklistIte
             title=item["title"],
             description=item["description"],
             findings_count=len(relevant),
-            status="fail" if relevant else "pass",
+            status="fail" if relevant else "no_findings",
             worst_severity=SEVERITY_ORDER[worst_idx] if worst_idx >= 0 else None,
         ))
     return checklist

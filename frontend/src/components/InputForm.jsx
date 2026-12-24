@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Search, Folder, Loader2, Settings2, KeyRound, FolderOpen } from 'lucide-react';
+import { apiFetch, getAccessToken, setAccessToken } from '../lib/api';
 
 export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
   const [sourceType, setSourceType] = useState('github');
@@ -16,11 +17,12 @@ export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
   });
 
   const [browsing, setBrowsing] = useState(false);
+  const [accessToken, setToken] = useState(getAccessToken);
 
   const handleBrowse = async () => {
     setBrowsing(true);
     try {
-      const res = await fetch('/api/browse-folder', { method: 'POST' });
+      const res = await apiFetch('/browse-folder', { method: 'POST' });
       if (res.status === 204 || res.status === 400) return;
       if (!res.ok) return;
       const { path } = await res.json();
@@ -33,7 +35,11 @@ export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!source.trim()) return;
-    onAnalyze(source, sourceType, config);
+    onAnalyze(source, sourceType, {
+      ...config,
+      max_files: config.max_files || null,
+      max_file_size_kb: config.max_file_size_kb || null,
+    });
   };
 
   return (
@@ -221,33 +227,53 @@ export default function InputForm({ onAnalyze, onCancel, loading, progress }) {
               </div>
             </div>
 
-            {/* Analysis Limits */}
-            <div>
-              <span className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-3">Analysis Limits</span>
+            {/* AI review limits */}
+            <div className={config.analysis_mode === 'static' ? 'opacity-40 pointer-events-none select-none' : ''}>
+              <span className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">AI Review Limits</span>
+              <p className="text-xs text-slate-500 mb-3">
+                Static rules always run on every source file. These limits only control what is sent to the AI.
+              </p>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Max Files</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Max Files for AI</label>
                   <input
                     type="number"
                     value={config.max_files}
                     onChange={(e) => setConfig({ ...config, max_files: parseInt(e.target.value) })}
                     className="input-field"
-                    min={10}
-                    max={200}
+                    min={1}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Max File Size (KB)</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Max File Size for AI (KB)</label>
                   <input
                     type="number"
                     value={config.max_file_size_kb}
                     onChange={(e) => setConfig({ ...config, max_file_size_kb: parseInt(e.target.value) })}
                     className="input-field"
-                    min={50}
-                    max={2000}
+                    min={1}
                   />
                 </div>
               </div>
+            </div>
+
+            {/* Server access token */}
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Server Access Token
+                <span className="ml-1 text-slate-400 font-normal">(only if this server requires one; kept until you close the tab)</span>
+              </label>
+              <input
+                type="password"
+                value={accessToken}
+                onChange={(e) => {
+                  const token = e.target.value.trim();
+                  setToken(token);
+                  setAccessToken(token);
+                }}
+                className="input-field font-mono text-sm"
+                autoComplete="off"
+              />
             </div>
 
             {/* Frameworks multi-select (only when LLM is engaged) */}

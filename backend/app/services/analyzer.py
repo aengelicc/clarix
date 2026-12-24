@@ -2,19 +2,43 @@
 from datetime import datetime
 from pathlib import Path
 
-from app.core.models import Category, FileAnalysis, Issue, LanguageBreakdown, ProjectReport, Severity
+from app.core.models import (
+    Category,
+    FileAnalysis,
+    Issue,
+    LanguageBreakdown,
+    ProjectReport,
+    ScanCoverage,
+    Severity,
+    UncheckedFile,
+)
 from app.services.cis_controls import build_cis_checklist, scan_cis
-from app.services.file_utils import count_lines, estimate_tokens, read_file_content
+from app.services.coverage import apply_coverage_to_checklists, finish_coverage
+from app.services.file_utils import Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.gdpr import build_gdpr_checklist, scan_gdpr
 from app.services.hipaa import build_hipaa_checklist, scan_hipaa
-from app.services.llm import LLMClient
+from app.services.llm import SYNTHESIS_FILE_LIMIT, LLMClient
 from app.services.owasp_top10 import build_owasp_checklist, scan_owasp
 from app.services.pci_dss import build_pci_checklist, scan_pci
+from app.services.scanner_common import track_file_scan
 from app.services.security import check_dependencies, scan_file
 from app.services.soc2 import build_soc2_checklist, scan_soc2
 
 # Leave ~15k for system prompt and 16k for output; rest is code content
 _BUNDLE_TOKEN_BUDGET = 150_000
+
+# Stop AI review after this many failed calls in a row (bad key, provider down).
+_MAX_CONSECUTIVE_AI_FAILURES = 5
+
+
+def _describe_ai_error(error: Exception) -> str:
+    """Name the failure without its message, which can contain the API key."""
+    status = getattr(error, "status_code", None)
+    return f"AI request failed ({type(error).__name__}{f', HTTP {status}' if status else ''})"
+
+
+def _usable(result) -> bool:
+    return isinstance(result, dict) and not result.get("_failed") and isinstance(result.get("issues"), list)
 
 
 class CodeAnalyzer:
@@ -26,9 +50,13 @@ class CodeAnalyzer:
         frameworks: list[str] | None = None,
         cross_file_context: bool = False,
         cross_file_context_max_tokens: int = 2000,
+        max_ai_files: int | None = None,
+        max_ai_file_size_kb: int | None = None,
     ):
         self.llm = llm_client
         self.max_file_tokens = max_file_tokens
+        self.max_ai_files = max_ai_files
+        self.max_ai_file_size_kb = max_ai_file_size_kb
         self.cancel_event = cancel_event
         # Validated once at construction time so a bad id fails fast
         # (instead of crashing mid-analysis inside the LLM call).
@@ -88,8 +116,9 @@ class CodeAnalyzer:
         mode: str = "per_file",
         # backward compat — callers that still pass static_only=True are handled in analysis.py
         static_only: bool = False,
+        discovery: Discovery | None = None,
     ) -> ProjectReport:
-        if static_only:
+        if static_only or self.llm is None:
             mode = "static"
 
         repo_path_obj = Path(repo_path)
@@ -101,15 +130,17 @@ class CodeAnalyzer:
             on_progress("Checking dependencies...", 0, total)
         all_issues.extend(check_dependencies(repo_path))
 
-        if mode == "bundle":
-            file_analyses, synthesis = self._analyze_bundle(
-                repo_path_obj, files, language_stats, all_issues, on_progress, total
-            )
-        else:
-            file_analyses, synthesis = self._analyze_per_file(
-                repo_path_obj, files, language_stats, all_issues, on_progress, total,
-                static_only=(mode == "static")
-            )
+        coverage = ScanCoverage()
+        file_analyses = self._scan_files(
+            repo_path_obj, files, language_stats, all_issues, coverage, on_progress, total
+        )
+
+        synthesis: dict = {}
+        if mode != "static":
+            coverage.ai.requested = True
+            candidates = self._select_for_ai(file_analyses)
+            review = self._review_bundle if mode == "bundle" else self._review_per_file
+            synthesis = review(repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress)
 
         languages = [
             LanguageBreakdown(language=lang, file_count=s["count"], line_count=s["lines"])
@@ -124,9 +155,14 @@ class CodeAnalyzer:
         soc2_checklist = build_soc2_checklist(all_issues)
         owasp_checklist = build_owasp_checklist(all_issues)
         cis_checklist = build_cis_checklist(all_issues)
+        finish_coverage(coverage, file_analyses, discovery)
+        apply_coverage_to_checklists(coverage, {
+            "hipaa": hipaa_checklist, "pci": pci_checklist, "gdpr": gdpr_checklist,
+            "soc2": soc2_checklist, "owasp": owasp_checklist, "cis": cis_checklist,
+        })
 
         proj_issues = []
-        for pi in synthesis.get("project_level_issues", []):
+        for pi in synthesis.get("project_level_issues") or []:
             try:
                 proj_issues.append(Issue(
                     category=Category(pi.get("category", "deployment")),
@@ -137,10 +173,11 @@ class CodeAnalyzer:
                     recommendation=pi.get("recommendation", ""),
                     source="llm"
                 ))
-            except (ValueError, KeyError):
+            except (ValueError, KeyError, AttributeError):
+                coverage.ai.findings_dropped += 1
                 continue
 
-        assessment = synthesis.get("overall_assessment", "")
+        assessment = synthesis.get("overall_assessment") or ""
         if not assessment:
             n = len(all_issues)
             c = len([i for i in all_issues if i.severity == Severity.CRITICAL])
@@ -172,6 +209,7 @@ class CodeAnalyzer:
             soc2_checklist=soc2_checklist,
             owasp_checklist=owasp_checklist,
             cis_checklist=cis_checklist,
+            coverage=coverage,
             metadata={
                 "total_files_analyzed": len([f for f in file_analyses if f.analyzed]),
                 "total_files_skipped": len([f for f in file_analyses if not f.analyzed]),
@@ -184,220 +222,226 @@ class CodeAnalyzer:
         )
 
     # ------------------------------------------------------------------
-    # Per-file mode (original behavior)
+    # Static rules: every file, whatever the AI limits are
     # ------------------------------------------------------------------
 
-    def _analyze_per_file(self, repo_path_obj, files, language_stats, all_issues, on_progress, total, static_only=False):
+    def _scan_files(self, repo_path_obj, files, language_stats, all_issues, coverage, on_progress, total):
         file_analyses = []
-
-        for i, (rel_path, language, size) in enumerate(files):
-            self._check_cancel()
-            if on_progress:
-                on_progress(f"Analyzing {rel_path}", i + 1, total)
-
-            abs_path = repo_path_obj / rel_path
-            content = read_file_content(abs_path)
-
-            if language not in language_stats:
-                language_stats[language] = {"count": 0, "lines": 0}
-            language_stats[language]["count"] += 1
-            language_stats[language]["lines"] += count_lines(content)
-
-            tokens = estimate_tokens(content)
-            if tokens > self.max_file_tokens:
-                file_analyses.append(FileAnalysis(
-                    file_path=str(rel_path),
-                    language=language,
-                    size_bytes=size,
-                    analyzed=False,
-                    skip_reason=f"File too large ({tokens} estimated tokens > {self.max_file_tokens} limit)",
-                    token_count=tokens
-                ))
-                continue
-
-            static_issues = self._run_static_scanners(abs_path, str(rel_path), language, content)
-            llm_context = ""
-            if not static_only and self.llm and self.cross_file_context:
-                from app.services.context import build_context_for_file
-                llm_context = build_context_for_file(
-                    repo_path_obj,
-                    abs_path,
-                    language,
-                    content,
-                    max_tokens=self.cross_file_context_max_tokens,
-                )
-            llm_result = (
-                self.llm.analyze_file(
-                    str(rel_path), language, content,
-                    frameworks=self.frameworks, context=llm_context,
-                )
-                if not static_only and self.llm
-                else {}
-            )
-
-            llm_issues = []
-            for issue_data in llm_result.get("issues", []):
-                try:
-                    llm_issues.append(Issue(
-                        category=Category(issue_data.get("category", "bug")),
-                        severity=Severity(issue_data.get("severity", "medium")),
-                        file=str(rel_path),
-                        line=issue_data.get("line"),
-                        description=issue_data.get("description", ""),
-                        recommendation=issue_data.get("recommendation", ""),
-                        source="llm"
-                    ))
-                except (ValueError, KeyError):
-                    continue
-
-            combined = self._filter_false_positives(static_issues + llm_issues)
-            all_issues.extend(combined)
-            file_analyses.append(FileAnalysis(
-                file_path=str(rel_path),
-                language=language,
-                size_bytes=size,
-                issues=combined,
-                summary=llm_result.get("summary", ""),
-                token_count=tokens,
-                analyzed=True
-            ))
-
-        synthesis: dict = {}
-        if not static_only and self.llm:
-            if on_progress:
-                on_progress("Synthesizing project analysis...", total, total)
-            file_summaries = [
-                {
-                    "file_path": fa.file_path,
-                    "language": fa.language,
-                    "summary": fa.summary,
-                    "issues": [
-                        {"severity": i.severity.value, "category": i.category.value, "description": i.description}
-                        for i in fa.issues
-                    ]
-                }
-                for fa in file_analyses if fa.analyzed
-            ]
-            representative = sorted(
-                [i for i in all_issues if i.severity in (Severity.CRITICAL, Severity.HIGH)],
-                key=lambda x: (x.severity.value, x.category.value)
-            )[:25]
-            synthesis = self.llm.synthesize_project(file_summaries, representative, frameworks=self.frameworks)
-
-        return file_analyses, synthesis
-
-    # ------------------------------------------------------------------
-    # Bundle mode: one LLM call for the whole repo
-    # ------------------------------------------------------------------
-
-    def _analyze_bundle(self, repo_path_obj, files, language_stats, all_issues, on_progress, total):
-        # Phase 1: static scanners + read content for all files
-        file_data: dict = {}
         for i, (rel_path, language, size) in enumerate(files):
             self._check_cancel()
             if on_progress:
                 on_progress(f"Static scan: {rel_path}", i + 1, total)
 
             abs_path = repo_path_obj / rel_path
+            path = str(rel_path)
+            stats = language_stats.setdefault(language, {"count": 0, "lines": 0})
+            stats["count"] += 1
+
             content = read_file_content(abs_path)
-
-            if language not in language_stats:
-                language_stats[language] = {"count": 0, "lines": 0}
-            language_stats[language]["count"] += 1
-            language_stats[language]["lines"] += count_lines(content)
-
-            tokens = estimate_tokens(content)
-            if tokens > self.max_file_tokens:
-                file_data[str(rel_path)] = {
-                    "content": None, "tokens": tokens, "size": size, "language": language,
-                    "static_issues": [], "skip_reason": f"File too large ({tokens} tokens)"
-                }
+            if content is None:
+                file_analyses.append(FileAnalysis(
+                    file_path=path, language=language, size_bytes=size,
+                    analyzed=False, skip_reason="File could not be read",
+                ))
                 continue
 
-            static_issues = self._run_static_scanners(abs_path, str(rel_path), language, content)
-            file_data[str(rel_path)] = {
-                "content": content, "tokens": tokens, "size": size, "language": language,
-                "static_issues": static_issues, "skip_reason": None
+            stats["lines"] += count_lines(content)
+            with track_file_scan() as status:
+                found = self._run_static_scanners(abs_path, path, language, content)
+            if status.unfinished_rules:
+                n = len(set(status.unfinished_rules))
+                coverage.files_partly_scanned.append(UncheckedFile(
+                    path=path, reason=f"{n} rule{'s' if n != 1 else ''} timed out",
+                ))
+            issues = self._filter_false_positives(found)
+            coverage.findings_suppressed += len(found) - len(issues)
+            all_issues.extend(issues)
+            file_analyses.append(FileAnalysis(
+                file_path=path, language=language, size_bytes=size,
+                issues=issues, token_count=estimate_tokens(content),
+            ))
+        return file_analyses
+
+    # ------------------------------------------------------------------
+    # AI review
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _skip_ai(fa: FileAnalysis, reason: str) -> None:
+        fa.ai_status = "not_reviewed"
+        fa.skip_reason = f"No AI review: {reason}"
+
+    def _select_for_ai(self, file_analyses: list[FileAnalysis]) -> list[FileAnalysis]:
+        """Pick the files to send, those with static findings first."""
+        candidates = []
+        for fa in file_analyses:
+            if not fa.analyzed:
+                fa.ai_status = "not_reviewed"
+            elif fa.token_count > self.max_file_tokens:
+                self._skip_ai(fa, f"file too large ({fa.token_count} estimated tokens > {self.max_file_tokens} limit)")
+            elif self.max_ai_file_size_kb and fa.size_bytes > self.max_ai_file_size_kb * 1024:
+                self._skip_ai(fa, f"file too large (over {self.max_ai_file_size_kb} KB)")
+            else:
+                candidates.append(fa)
+        candidates.sort(key=lambda fa: not fa.issues)
+        if self.max_ai_files is not None:
+            for fa in candidates[self.max_ai_files:]:
+                self._skip_ai(fa, f"over the {self.max_ai_files}-file AI limit")
+            candidates = candidates[: self.max_ai_files]
+        return candidates
+
+    def _build_llm_issue(self, issue_data, path: str, coverage: ScanCoverage) -> Issue | None:
+        try:
+            return Issue(
+                category=Category(issue_data.get("category", "bug")),
+                severity=Severity(issue_data.get("severity", "medium")),
+                file=path,
+                line=issue_data.get("line"),
+                description=issue_data.get("description", ""),
+                recommendation=issue_data.get("recommendation", ""),
+                source="llm"
+            )
+        except (ValueError, KeyError, AttributeError):
+            coverage.ai.findings_dropped += 1
+            return None
+
+    def _add_llm_issues(self, fa: FileAnalysis, issues: list[Issue], all_issues, coverage) -> int:
+        kept = self._filter_false_positives(issues)
+        coverage.findings_suppressed += len(issues) - len(kept)
+        fa.issues = fa.issues + kept
+        fa.ai_status = "reviewed"
+        all_issues.extend(kept)
+        return len(kept)
+
+    def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
+        """One AI call per file. A failed call is recorded and the scan goes on."""
+        assert self.llm is not None
+        total = len(candidates)
+        failures_in_a_row = 0
+        for i, fa in enumerate(candidates):
+            self._check_cancel()
+            if failures_in_a_row >= _MAX_CONSECUTIVE_AI_FAILURES:
+                self._skip_ai(fa, "stopped after repeated AI errors")
+                continue
+            if on_progress:
+                on_progress(f"AI review: {fa.file_path}", i + 1, total)
+
+            abs_path = repo_path_obj / fa.file_path
+            content = read_file_content(abs_path)
+            if content is None:
+                self._skip_ai(fa, "file could not be read")
+                continue
+            context = ""
+            if self.cross_file_context:
+                from app.services.context import build_context_for_file
+                context = build_context_for_file(
+                    repo_path_obj, abs_path, fa.language, content,
+                    max_tokens=self.cross_file_context_max_tokens,
+                )
+            try:
+                result = self.llm.analyze_file(
+                    fa.file_path, fa.language, content, frameworks=self.frameworks, context=context,
+                )
+                error = None if _usable(result) else "AI reply was cut off or unreadable"
+            except Exception as e:
+                error = _describe_ai_error(e)
+            if error:
+                failures_in_a_row += 1
+                fa.ai_status, fa.skip_reason = "failed", error
+                continue
+
+            failures_in_a_row = 0
+            built = [self._build_llm_issue(d, fa.file_path, coverage) for d in result["issues"]]
+            self._add_llm_issues(fa, [x for x in built if x], all_issues, coverage)
+            fa.summary = str(result.get("summary") or "")
+
+        return self._synthesize(file_analyses, all_issues, coverage, on_progress, total)
+
+    def _synthesize(self, file_analyses, all_issues, coverage, on_progress, total) -> dict:
+        assert self.llm is not None
+        reviewed = [fa for fa in file_analyses if fa.ai_status == "reviewed"]
+        if not reviewed:
+            return {}
+        self._check_cancel()
+        if on_progress:
+            on_progress("Synthesizing project analysis...", total, total)
+        reviewed.sort(key=lambda fa: not fa.issues)
+        file_summaries = [
+            {
+                "file_path": fa.file_path,
+                "language": fa.language,
+                "summary": fa.summary,
+                "issues": [
+                    {"severity": i.severity.value, "category": i.category.value, "description": i.description}
+                    for i in fa.issues
+                ]
             }
+            for fa in reviewed
+        ]
+        representative = sorted(
+            [i for i in all_issues if i.severity in (Severity.CRITICAL, Severity.HIGH)],
+            key=lambda x: (x.severity.value, x.category.value)
+        )[:25]
+        try:
+            result = self.llm.synthesize_project(file_summaries, representative, frameworks=self.frameworks)
+        except Exception:
+            result = None
+        if not isinstance(result, dict) or result.get("_failed"):
+            coverage.ai.architecture_status = "failed"
+            return {}
+        coverage.ai.architecture_status = "completed"
+        coverage.ai.architecture_files = min(len(file_summaries), SYNTHESIS_FILE_LIMIT)
+        return result
 
-        # Phase 2: pack files into budget, prioritising those with static hits
-        eligible = [(p, d) for p, d in file_data.items() if d["content"] is not None]
-        eligible.sort(key=lambda x: (0 if x[1]["static_issues"] else 1, x[1]["tokens"]))
-
+    def _review_bundle(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
+        """One AI call for as many files as fit in the token budget."""
+        assert self.llm is not None
+        sent: dict[str, FileAnalysis] = {}
         bundle_files = []
         budget = _BUNDLE_TOKEN_BUDGET
-        excluded: set = set()
-        for path, d in eligible:
-            if d["tokens"] <= budget:
-                bundle_files.append({"path": path, "language": d["language"], "content": d["content"]})
-                budget -= d["tokens"]
-            else:
-                excluded.add(path)
+        for fa in sorted(candidates, key=lambda fa: (not fa.issues, fa.token_count)):
+            if fa.token_count > budget:
+                self._skip_ai(fa, "did not fit in the AI bundle")
+                continue
+            content = read_file_content(repo_path_obj / fa.file_path)
+            if content is None:
+                self._skip_ai(fa, "file could not be read")
+                continue
+            sent[fa.file_path] = fa
+            bundle_files.append({"path": fa.file_path, "language": fa.language, "content": content})
+            budget -= fa.token_count
+        if not bundle_files:
+            return {}
 
+        self._check_cancel()
         if on_progress:
-            on_progress(f"Sending {len(bundle_files)} files to AI for review...", total, total)
+            on_progress(f"Sending {len(bundle_files)} files to AI for review...", len(bundle_files), len(bundle_files))
+        try:
+            result = self.llm.analyze_bundle(bundle_files, frameworks=self.frameworks)
+            error = None if _usable(result) else "AI reply was cut off or unreadable"
+        except Exception as e:
+            error = _describe_ai_error(e)
+        if error:
+            coverage.ai.architecture_status = "failed"
+            for fa in sent.values():
+                fa.ai_status, fa.skip_reason = "failed", error
+            return {}
 
-        # Phase 3: single LLM call
-        bundle_result = (
-            self.llm.analyze_bundle(bundle_files, frameworks=self.frameworks)
-            if self.llm
-            else {}
-        )
-
-        # Index LLM issues by file path
-        llm_by_file: dict = {}
-        for issue_data in bundle_result.get("issues", []):
-            try:
-                issue = Issue(
-                    category=Category(issue_data.get("category", "bug")),
-                    severity=Severity(issue_data.get("severity", "medium")),
-                    file=issue_data.get("file", "unknown"),
-                    line=issue_data.get("line"),
-                    description=issue_data.get("description", ""),
-                    recommendation=issue_data.get("recommendation", ""),
-                    source="llm"
-                )
-                llm_by_file.setdefault(issue.file, []).append(issue)
-            except (ValueError, KeyError):
+        by_file: dict[str, list[Issue]] = {path: [] for path in sent}
+        for issue_data in result["issues"]:
+            path = issue_data.get("file") if isinstance(issue_data, dict) else None
+            if path not in by_file:
+                coverage.ai.findings_dropped += 1
                 continue
-
-        # Phase 4: assemble FileAnalysis for every file
-        file_analyses = []
-        for path, d in file_data.items():
-            if d["skip_reason"] and d["content"] is None:
-                file_analyses.append(FileAnalysis(
-                    file_path=path, language=d["language"], size_bytes=d["size"],
-                    analyzed=False, skip_reason=d["skip_reason"], token_count=d["tokens"]
-                ))
-                continue
-
-            static_issues = self._filter_false_positives(d["static_issues"])
-            all_issues.extend(static_issues)
-
-            if path in excluded:
-                file_analyses.append(FileAnalysis(
-                    file_path=path, language=d["language"], size_bytes=d["size"],
-                    issues=static_issues, summary="", token_count=d["tokens"], analyzed=True,
-                    skip_reason="Excluded from AI bundle (budget exceeded); static analysis ran."
-                ))
-                continue
-
-            llm_issues = self._filter_false_positives(llm_by_file.get(path, []))
-            all_issues.extend(llm_issues)
-            combined = static_issues + llm_issues
-            n_ai = len(llm_issues)
-            summary = f"{n_ai} AI-detected issue{'s' if n_ai != 1 else ''}." if n_ai else "No AI-detected issues."
-            file_analyses.append(FileAnalysis(
-                file_path=path, language=d["language"], size_bytes=d["size"],
-                issues=combined, summary=summary, token_count=d["tokens"], analyzed=True
-            ))
-
-        synthesis = {
-            "project_level_issues": bundle_result.get("project_level_issues", []),
-            "overall_assessment": bundle_result.get("overall_assessment", ""),
-            "overall_risk_score": bundle_result.get("overall_risk_score"),
-        }
-        return file_analyses, synthesis
+            issue = self._build_llm_issue(issue_data, path, coverage)
+            if issue:
+                by_file[path].append(issue)
+        for path, fa in sent.items():
+            n = self._add_llm_issues(fa, by_file[path], all_issues, coverage)
+            fa.summary = f"{n} AI-detected issue{'s' if n != 1 else ''}." if n else "No AI-detected issues."
+        coverage.ai.architecture_status = "completed"
+        coverage.ai.architecture_files = len(sent)
+        return result
 
     # ------------------------------------------------------------------
 
