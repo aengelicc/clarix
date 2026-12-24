@@ -3,6 +3,7 @@ from pathlib import Path
 
 from app.core.models import SEVERITY_ORDER, ComplianceChecklistItem, Issue, Severity
 from app.services.scanner_common import scan_rules
+from app.services.weaknesses import with_reference
 
 SOC2_PATTERNS = [
     (
@@ -131,10 +132,7 @@ def build_soc2_checklist(all_issues: list[Issue]) -> list[ComplianceChecklistIte
     """Map SOC 2-tagged findings to Trust Service Criteria sections."""
     checklist = []
     for item in SOC2_CHECKLIST_TEMPLATE:
-        relevant = [
-            i for i in all_issues
-            if i.compliance_ref and item["ref_substring"] in i.compliance_ref
-        ]
+        relevant = with_reference(all_issues, "SOC 2", item["ref_substring"])
         worst_idx = max(
             (SEVERITY_ORDER.index(i.severity.value) for i in relevant),
             default=-1,

@@ -19,6 +19,34 @@ function FileList({ title, files }) {
   );
 }
 
+export const SCANNER_STATUS = {
+  completed: 'ran',
+  partial: 'ran, some files not read',
+  failed: 'failed',
+  missing: 'not installed',
+  not_applicable: 'nothing to check',
+};
+
+export function ScannerList({ scanners }) {
+  if (!scanners?.length) return null;
+  return (
+    <div className="card py-4 flex flex-wrap items-center gap-2 text-sm">
+      <span className="font-medium text-slate-900 mr-1">Scanners</span>
+      {scanners.map((s) => (
+        <span
+          key={s.id}
+          className={`badge ${{
+            completed: 'bg-emerald-100 text-emerald-800',
+            not_applicable: 'bg-slate-100 text-slate-600',
+          }[s.status] || 'bg-amber-100 text-amber-900'}`}
+        >
+          {s.name}: {SCANNER_STATUS[s.status]}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export default function CoverageNotice({ coverage }) {
   if (!coverage || coverage.complete) return null;
   return (

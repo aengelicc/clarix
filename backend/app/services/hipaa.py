@@ -4,6 +4,7 @@ from pathlib import Path
 from app.core.models import SEVERITY_ORDER, HipaaChecklistItem, Issue, Severity
 from app.services.scanner_common import scan_rules
 from app.services.sql_pattern import SQL_STRING_BUILDING_PATTERN
+from app.services.weaknesses import with_reference
 
 # (name, pattern, severity, hipaa_ref, recommendation)
 # All patterns use single-quote raw strings to safely contain double-quote characters.
@@ -185,10 +186,7 @@ def build_hipaa_checklist(all_issues: list[Issue]) -> list[HipaaChecklistItem]:
     """Map HIPAA-tagged findings to regulatory sections, returning a compliance checklist."""
     checklist = []
     for item in HIPAA_CHECKLIST_TEMPLATE:
-        relevant = [
-            i for i in all_issues
-            if i.hipaa_reference and item["ref_substring"] in i.hipaa_reference
-        ]
+        relevant = with_reference(all_issues, "§164", item["ref_substring"])
         worst_idx = max(
             (SEVERITY_ORDER.index(i.severity.value) for i in relevant),
             default=-1,

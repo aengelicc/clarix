@@ -9,6 +9,7 @@ from pathlib import Path
 from app.core.models import SEVERITY_ORDER, ComplianceChecklistItem, Issue, Severity
 from app.services.scanner_common import scan_rules
 from app.services.sql_pattern import SQL_STRING_BUILDING_PATTERN
+from app.services.weaknesses import with_reference
 
 # (name, pattern, severity, cis_ref, recommendation)
 CIS_PATTERNS = [
@@ -250,10 +251,7 @@ def build_cis_checklist(all_issues: list[Issue]) -> list[ComplianceChecklistItem
     """Map CIS-tagged findings to control sections."""
     checklist: list[ComplianceChecklistItem] = []
     for item in CIS_CHECKLIST_TEMPLATE:
-        relevant = [
-            i for i in all_issues
-            if i.compliance_ref and item["ref_substring"] in i.compliance_ref
-        ]
+        relevant = with_reference(all_issues, "CIS v8", item["ref_substring"])
         worst_idx = max(
             (SEVERITY_ORDER.index(i.severity.value) for i in relevant),
             default=-1,

@@ -153,6 +153,20 @@ export default function IssueList({ issues, title, notChecked = false }) {
                   <h4 className="text-sm font-medium text-slate-900 mb-1">Recommendation</h4>
                   <p className="text-sm text-slate-700">{issue.recommendation}</p>
                 </div>
+                {issue.compliance_refs?.length > 0 && (
+                  <div className="mt-3">
+                    <h4 className="text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">Compliance</h4>
+                    <div className="flex flex-wrap gap-1.5">
+                      {issue.compliance_refs.map((ref) => <ComplianceBadge key={ref} complianceRef={ref} />)}
+                    </div>
+                  </div>
+                )}
+                {issue.rule_id && (
+                  <p className="mt-3 text-xs text-slate-500 break-words">
+                    Found by {[issue.rule_id, ...(issue.also_found_by || [])].join(', ')}
+                    {issue.cwe && ` · ${issue.cwe}`}
+                  </p>
+                )}
                 {issue.code_snippet && (
                   <div className="mt-3">
                     <h4 className="text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">Code Snippet</h4>

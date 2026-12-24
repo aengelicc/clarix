@@ -37,6 +37,10 @@ class Issue(BaseModel):
     rule_id: str | None = None  # set by static scanners from rules.json; None for LLM-detected issues
     hipaa_reference: str | None = None
     compliance_ref: str | None = None
+    compliance_refs: list[str] = Field(default_factory=list)  # every control this finding concerns
+    weakness: str | None = None  # class from app/services/weaknesses.py
+    cwe: str | None = None
+    also_found_by: list[str] = Field(default_factory=list)  # rules that reported the same problem
 
 
 # What a checklist entry can say. None of these means "compliant": a scan can
@@ -94,6 +98,15 @@ class AICoverage(BaseModel):
     architecture_files: int = 0
 
 
+class ScannerRun(BaseModel):
+    """How one external scanner did. See app/services/external_scanners.py."""
+    id: str
+    name: str
+    status: Literal["completed", "partial", "failed", "missing", "not_applicable"]
+    detail: str = ""
+    findings: int = 0  # before duplicates are merged
+
+
 class ScanCoverage(BaseModel):
     """What the scan checked and what it did not."""
     files_found: int = 0
@@ -107,6 +120,7 @@ class ScanCoverage(BaseModel):
     rules_enabled: int = 0
     rules_total: int = 0
     findings_suppressed: int = 0
+    scanners: list[ScannerRun] = Field(default_factory=list)
     ai: AICoverage = Field(default_factory=AICoverage)
     complete: bool = False
     notes: list[str] = Field(default_factory=list)  # the gaps above, in words

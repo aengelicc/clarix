@@ -10,11 +10,14 @@ from app.api.fp_marks import router as fp_marks_router
 from app.api.rules import router as rules_router
 from app.api.scans import router as scans_router
 from app.core.auth import require_auth
+from app.core.config import settings
 from app.services import database
+from app.services.external_scanners import select
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    select(settings.scanners)  # stop at once on a mistyped setting
     database.take_ownership()
     yield
     database.release_ownership()
