@@ -5,7 +5,7 @@
 # Clarix
 
 ### Pre-deployment security analysis for your codebase.
-**146 regex rules + optional LLM deep review — web UI, CLI, Docker, pre-commit.**
+**Proven open-source scanners + 146 built-in rules + optional LLM deep review — web UI, CLI, Docker, pre-commit.**
 
 <br/>
 
@@ -41,6 +41,7 @@ Clarix is built for the *right before I push* moment:
 | | |
 |---|---|
 | 🛡️ **146 built-in rules** | Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, CIS v8 — no API key required. |
+| 🔎 **Open-source scanners** | Bandit, njsscan, Gitleaks, OSV-Scanner and Checkov, merged into one report without duplicates and mapped to each framework. |
 | 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. |
 | 🌐 **GitHub + local** | Paste a repo URL or browse a local folder. Public or private repos. |
 | ⚙️ **Rules manager** | Enable, disable, edit, add, or bulk-toggle rules from the UI. |
@@ -78,6 +79,11 @@ LLM_PROVIDER=anthropic          # or openai
 ANTHROPIC_API_KEY=sk-ant-...
 OPENAI_API_KEY=sk-...
 GITHUB_PAT=ghp_...              # only for private repos
+```
+
+Bandit is installed with Clarix. See which of the [other scanners](#-external-scanners) are missing and how to add them:
+```bash
+python -m clarix_cli scanners
 ```
 
 Start it:
@@ -143,7 +149,7 @@ clarix rules --scanner owasp
 
 | | |
 |---|---|
-| **Subcommands** | `scan`, `rules`, `version` |
+| **Subcommands** | `scan`, `scanners`, `rules`, `version` |
 | **Output formats** | `text`, `json`, `sarif` |
 | **Exit codes** | `0` clean · `1` findings at/above threshold · `2` usage error · `3` scan error |
 
@@ -164,7 +170,7 @@ docker-compose up --build
 
 Both ports are open to your own machine only. To scan local folders, mount them as described in `docker-compose.yml`.
 
-The image is **dual-mode**: `clarix` runs the API by default; `clarix scan|rules|version` runs the CLI.
+The image is **dual-mode**: `clarix` runs the API by default; `clarix scan|scanners|rules|version` runs the CLI. It includes all the external scanners.
 
 ### One-shot CLI via Docker
 ```bash
@@ -208,6 +214,9 @@ All backend config lives in `backend/.env`:
 | `MAX_FILES`          | `100`                      | Most files sent for AI review            |
 | `MAX_FILE_SIZE_KB`   | `500`                      | Largest file sent for AI review          |
 | `MAX_STATIC_FILE_SIZE_KB` | `5120`                | Largest file the static rules scan       |
+| `SCANNERS`           | `all`                      | External scanners to run: `all`, `none`, or a list such as `bandit,gitleaks` |
+| `SCANNER_TIMEOUT_SECONDS` | `900`                 | Longest that one external scanner may run |
+| `OSV_OFFLINE`        | `false`                    | Look dependencies up in a downloaded copy of the OSV databases, so that package names are not sent to api.osv.dev |
 | `AI_CONCURRENCY`     | `4`                        | Files sent to the AI at the same time. Lower it if you hit rate limits |
 | `MAX_CONCURRENT_SCANS` | `2`                      | Scans that run at the same time; others wait |
 | `DATA_DIR`           | `~/.clarix`                | Scans, reports and AI replies. Reports quote source code, so keep it private |
@@ -229,15 +238,35 @@ Every report has a **coverage** section that lists files that were not scanned, 
 | Status | Meaning |
 |---|---|
 | `fail` | At least one finding |
-| `no_findings` | Every mapped rule ran on every source file and found nothing |
+| `no_findings` | Every mapped rule and scanner ran on every source file and found nothing |
 | `incomplete` | Nothing found, but some rules or files were not checked |
-| `not_checked` | No enabled rule maps to this control |
+| `not_checked` | No enabled rule or scanner that ran maps to this control |
 
 None of these means "compliant". Dependency folders, hidden files and files in `.gitignore` are left out by default and listed in the report.
 
 ### Access
 
 Without `API_SECRET_TOKEN`, the API only answers requests from the machine it runs on. To open it to other machines, set `API_SECRET_TOKEN`, serve it over HTTPS, and enter the token under **Analysis Settings → Server Access Token** in the web UI.
+
+---
+
+## 🔎 External scanners
+
+| Scanner | Checks | License | macOS | Windows | Linux |
+|---|---|---|---|---|---|
+| [Bandit](https://github.com/PyCQA/bandit) | Python code | Apache-2.0 | included | included | included |
+| [njsscan](https://github.com/ajinabraham/njsscan) | JavaScript and TypeScript code | LGPL-3.0 | `pipx install njsscan --include-deps` | same | same |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | Secrets | MIT | `brew install gitleaks` | `winget install Gitleaks.Gitleaks` | `brew`, or a [release](https://github.com/gitleaks/gitleaks/releases) |
+| [OSV-Scanner](https://github.com/google/osv-scanner) | Dependencies with known vulnerabilities | Apache-2.0 | `brew install osv-scanner` | `winget install Google.OSVScanner` | `brew`, or a [release](https://github.com/google/osv-scanner/releases) |
+| [Checkov](https://github.com/bridgecrewio/checkov) | Terraform, CloudFormation, Kubernetes, Dockerfiles, CI workflows | Apache-2.0 | `pipx install checkov` | same | same |
+
+Clarix runs each one as a separate program and uses whichever it finds on `PATH`. The Docker image has all of them. When one is missing or fails, the scan still finishes, the report says so, and the controls it would have checked are never shown as `no_findings`.
+
+- When several tools report the same problem on the same line, the report shows it once and names the others.
+- Scanner settings and "ignore this line" comments in the scanned code are not honored, so a repository cannot hide its own findings. Mark false positives in Clarix, or use `--exclude`.
+- Files in `.gitignore`, links and dependency folders are not scanned. Git history is not scanned for secrets.
+- Code stays on your machine. OSV-Scanner sends package names and versions to api.osv.dev unless `OSV_OFFLINE=true`.
+- Run fewer of them with `clarix scan --scanners bandit,gitleaks`, or none with `--scanners none`, for example in a pre-commit hook.
 
 ---
 

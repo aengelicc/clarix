@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     # Static scan limit. Larger source files are reported as not scanned.
     max_static_file_size_kb: int = 5120
 
+    # External scanners to run: "all", "none", or a comma-separated list such as
+    # "bandit,gitleaks". See app/services/external_scanners.py.
+    scanners: str = "all"
+    scanner_timeout_seconds: int = Field(default=900, ge=1)
+    # OSV-Scanner sends package names and versions to api.osv.dev. When true, it
+    # downloads the vulnerability databases and looks them up locally instead.
+    osv_offline: bool = False
+
     # AI review limits. Static rules still run on files beyond these.
     max_files: int = 100
     max_file_size_kb: int = 500

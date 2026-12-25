@@ -4,6 +4,8 @@ import threading
 from app.core.config import settings
 from app.core.models import AnalyzeRequest, ProjectReport
 from app.services.analyzer import CodeAnalyzer
+from app.services.database import clones_dir
+from app.services.external_scanners import select
 from app.services.file_utils import discover_files, no_files_message
 from app.services.framework_prompts import get_framework_block
 from app.services.ingestion import IngestionError, RepoIngestor, is_remote, normalize_repo_url, validate_local_path
@@ -71,6 +73,12 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
             max_ai_files=request.max_files or settings.max_files,
             max_ai_file_size_kb=request.max_file_size_kb or settings.max_file_size_kb,
             ai_concurrency=settings.ai_concurrency,
+            scanners=select(settings.scanners),
+            scanner_options={
+                "max_file_size_kb": settings.max_static_file_size_kb,
+                "timeout": settings.scanner_timeout_seconds,
+                "work_dir": clones_dir(),
+            },
         )
         report = analyzer.analyze_repo(
             repo_path, discovery.files, repo_name, source_type,

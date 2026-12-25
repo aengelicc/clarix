@@ -2,6 +2,7 @@
 
 Subcommands:
 - scan    Run static analysis on a local path. Output text/json/sarif.
+- scanners  Show which external scanners are installed.
 - rules   List all built-in rules (or filter by scanner).
 - version Print the Clarix version and exit.
 
@@ -81,6 +82,10 @@ def _build_parser() -> argparse.ArgumentParser:
              "The report lists them as not scanned.",
     )
     scan.add_argument(
+        "--scanners", default=None, metavar="LIST",
+        help="External scanners to run: all, none, or a list such as bandit,gitleaks (default: SCANNERS, or all).",
+    )
+    scan.add_argument(
         "--include-hidden", action="store_true",
         help="Include hidden files and dotfile directories (default: skip).",
     )
@@ -105,6 +110,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--format", "-f", choices=("text", "json"), default="text",
         help="Output format (default: text).",
     )
+
+    # --- scanners -----------------------------------------------------------
+    sub.add_parser("scanners", help="Show which external scanners are installed, and how to add the rest.")
 
     # --- version ------------------------------------------------------------
     sub.add_parser("version", help="Print Clarix version and exit.")
@@ -149,9 +157,10 @@ def _format_text(report, issues, *, use_color: bool) -> str:
         lines.append(f"{sev_color.get(sev, '')}{sev.upper():>8s}{c_reset}  {c_bold}{issue.description}{c_reset}")
         lines.append(f"  {c_dim}at {loc}  [{issue.source}]{c_reset}")
         if getattr(issue, "rule_id", None):
-            lines.append(f"  {c_dim}rule: {issue.rule_id}{c_reset}")
-        if getattr(issue, "compliance_ref", None):
-            lines.append(f"  {c_dim}compliance: {issue.compliance_ref}{c_reset}")
+            also = f" (also: {', '.join(issue.also_found_by)})" if issue.also_found_by else ""
+            lines.append(f"  {c_dim}rule: {issue.rule_id}{also}{c_reset}")
+        if issue.compliance_refs:
+            lines.append(f"  {c_dim}compliance: {'; '.join(issue.compliance_refs)}{c_reset}")
         if issue.recommendation:
             lines.append(f"  fix: {issue.recommendation}")
         if getattr(issue, "code_snippet", None):
@@ -195,12 +204,19 @@ def _run_scan(args: argparse.Namespace) -> int:
     """Execute the `scan` subcommand. Returns the desired process exit code."""
     from app.core.config import settings  # local import — keep CLI importable without app init
     from app.services.analyzer import CodeAnalyzer
+    from app.services.external_scanners import select
     from app.services.file_utils import discover_files, no_files_message
     from app.services.sarif import all_issues
 
     path = Path(args.path).resolve()
     if not path.exists() or not path.is_dir():
         print(f"error: path does not exist or is not a directory: {path}", file=sys.stderr)
+        return EXIT_USAGE
+
+    try:
+        scanners = select(args.scanners if args.scanners is not None else settings.scanners)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
 
     max_size = args.max_file_size_kb if args.max_file_size_kb is not None else settings.max_static_file_size_kb
@@ -221,7 +237,13 @@ def _run_scan(args: argparse.Namespace) -> int:
         print(f"error: {no_files_message(discovery)}", file=sys.stderr)
         return EXIT_SCAN_ERROR
 
-    analyzer = CodeAnalyzer(llm_client=None)  # CLI is static-only by design
+    analyzer = CodeAnalyzer(  # CLI is static-only by design
+        llm_client=None,
+        scanners=scanners,
+        scanner_options={
+            "max_file_size_kb": max_size, "timeout": settings.scanner_timeout_seconds, "exclude": args.exclude,
+        },
+    )
     try:
         report = analyzer.analyze_repo(
             repo_path=str(path),
@@ -266,6 +288,14 @@ def _run_scan(args: argparse.Namespace) -> int:
     return EXIT_FINDINGS if has_failing else EXIT_OK
 
 
+def _run_scanners() -> int:
+    from app.services.external_scanners import SCANNERS
+    for s in SCANNERS:
+        state = "installed" if s.command() else f"missing    install with: {s.install_command()}"
+        print(f"{s.name:<12}  {s.license:<10}  {state}")
+    return EXIT_OK
+
+
 def _run_rules(args: argparse.Namespace) -> int:
     from app.services import rules_store
     rules = rules_store.get_all_rules()
@@ -296,6 +326,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_OK
     if args.command == "scan":
         return _run_scan(args)
+    if args.command == "scanners":
+        return _run_scanners()
     if args.command == "rules":
         return _run_rules(args)
 

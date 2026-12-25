@@ -76,6 +76,15 @@ def _build_rule_entry(
             props["complianceRef"] = rule_def.compliance_ref
         if rule_def.language and rule_def.language != "*":
             props["language"] = rule_def.language
+    elif sample_issue.rule_id:
+        # Reported by an external scanner.
+        name = _slugify(rule_id)
+        # GitHub shows this for every finding of the rule, so it names no file or package.
+        weakness = (sample_issue.weakness or "finding").replace("-", " ")
+        short = full = f"{sample_issue.source}: {weakness} ({rule_id.split(':', 1)[1]})"
+        help_text = sample_issue.recommendation
+        default_level = SEVERITY_TO_LEVEL.get(sample_issue.severity.value, "warning")
+        props = {"scanner": sample_issue.source, "ruleType": "external"}
     else:
         # LLM-detected issue: we don't have a rule definition, so we synthesise
         # the descriptor from the issue itself.
@@ -99,6 +108,8 @@ def _build_rule_entry(
         "help": {"text": help_text, "markdown": help_text},
         "defaultConfiguration": {"level": default_level},
     }
+    if sample_issue.cwe:
+        props["tags"] = ["security", f"external/cwe/{sample_issue.cwe.lower()}"]
     if props:
         entry["properties"] = props
     return entry
@@ -129,6 +140,12 @@ def _build_result(issue: Issue, rule_id: str) -> dict[str, Any]:
     }
     if issue.compliance_ref:
         result_props["complianceRef"] = issue.compliance_ref
+    if issue.compliance_refs:
+        result_props["complianceRefs"] = issue.compliance_refs
+    if issue.cwe:
+        result_props["cwe"] = issue.cwe
+    if issue.also_found_by:
+        result_props["alsoFoundBy"] = issue.also_found_by
     if issue.hipaa_reference:
         result_props["hipaaReference"] = issue.hipaa_reference
     result["properties"] = result_props
@@ -188,6 +205,7 @@ def build_sarif(report: ProjectReport) -> dict[str, Any]:
                             "sourceType": report.source_type,
                             "analysisMode": (report.metadata or {}).get("analysis_mode", "unknown"),
                             "filesAnalyzed": (report.metadata or {}).get("total_files_analyzed", 0),
+                            "scanners": [s.model_dump() for s in (report.coverage.scanners if report.coverage else [])],
                             "filesNotScanned": [
                                 f.model_dump() for f in (report.coverage.files_not_scanned if report.coverage else [])
                             ],

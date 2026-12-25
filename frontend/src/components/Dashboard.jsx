@@ -25,7 +25,7 @@ class TabErrorBoundary extends Component {
     return this.props.children;
   }
 }
-import CoverageNotice from './CoverageNotice';
+import CoverageNotice, { SCANNER_STATUS, ScannerList } from './CoverageNotice';
 import { apiFetch, errorMessage } from '../lib/api';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
@@ -126,6 +126,7 @@ export default function Dashboard({ report, onReset }) {
       </div>
 
       <CoverageNotice coverage={report.coverage} />
+      <ScannerList scanners={report.coverage?.scanners} />
 
       {/* Tabs */}
       <div className="border-b border-slate-200">
@@ -202,6 +203,10 @@ function coverageMarkdown(coverage) {
   if (!coverage) return '';
   let md = `## Coverage\n\n`;
   md += `${coverage.files_scanned} of ${coverage.files_found} source files were scanned with ${coverage.rules_enabled} of ${coverage.rules_total} rules.\n\n`;
+  if (coverage.scanners?.length) {
+    md += `| Scanner | Result | Findings before merging duplicates |\n|---|---|---|\n`;
+    md += `${coverage.scanners.map((s) => `| ${s.name} | ${SCANNER_STATUS[s.status]} | ${s.findings} |`).join('\n')}\n\n`;
+  }
   if (coverage.notes.length) md += `**Not checked**\n\n${coverage.notes.map((n) => `- ${n}`).join('\n')}\n\n`;
   const lists = [
     ['Files not scanned', coverage.files_not_scanned],
@@ -246,6 +251,9 @@ function generateMarkdown(report) {
     md += `### [${issue.severity.toUpperCase()}] ${issue.file}${line}\n\n`;
     md += `- **Category:** ${issue.category}\n`;
     md += `- **Description:** ${issue.description}\n`;
+    if (issue.rule_id) md += `- **Found by:** ${[issue.rule_id, ...(issue.also_found_by || [])].join(', ')}\n`;
+    if (issue.cwe) md += `- **Weakness:** ${issue.cwe}\n`;
+    if (issue.compliance_refs?.length) md += `- **Compliance:** ${issue.compliance_refs.join('; ')}\n`;
     md += `- **Recommendation:** ${issue.recommendation}\n\n`;
   });
   return md;

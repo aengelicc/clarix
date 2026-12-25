@@ -14,7 +14,9 @@ from app.core.models import (
     UncheckedFile,
 )
 from app.services import rules_store
+from app.services.external_scanners import SCANNERS
 from app.services.file_utils import Discovery
+from app.services.weaknesses import WEAKNESSES
 
 
 def _count(n: int, singular: str) -> str:
@@ -33,6 +35,11 @@ def _notes(c: ScanCoverage) -> list[str]:
     if c.files_partly_scanned:
         n = len(c.files_partly_scanned)
         notes.append(f"{_count(n, 'file')} {_was(n)} only partly scanned because rules timed out.")
+    for s in c.scanners:
+        if s.status in ("missing", "partial"):
+            notes.append(f"{s.name}: {s.detail}.")
+        elif s.status == "failed":
+            notes.append(f"{s.name} did not finish: {s.detail}.")
     off = c.rules_total - c.rules_enabled
     if off:
         notes.append(f"{_count(off, 'rule')} of {c.rules_total:,} {_was(off)} turned off.")
@@ -86,6 +93,10 @@ def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discover
     c.complete = not c.notes
 
 
+# What each framework's references start with.
+_PREFIXES = {"hipaa": "§164", "pci": "PCI-DSS", "gdpr": "GDPR", "soc2": "SOC 2", "owasp": "A", "cis": "CIS v8"}
+
+
 def _templates() -> dict[str, list[dict]]:
     from app.services.cis_controls import CIS_CHECKLIST_TEMPLATE
     from app.services.gdpr import GDPR_CHECKLIST_TEMPLATE
@@ -105,6 +116,8 @@ def apply_coverage_to_checklists(
 ) -> None:
     """Replace "no_findings" where the scan did not look hard enough to say it."""
     rules = rules_store.get_all_rules()
+    # The controls that each external scanner used in this scan can show a problem with.
+    covered = {s.id: [ref for w in s.weaknesses for ref in WEAKNESSES[w].refs] for s in SCANNERS}
     files_missed = bool(c.files_not_scanned or c.files_partly_scanned)
     for scanner, template in _templates().items():
         for item, spec in zip(checklists[scanner], template, strict=True):
@@ -112,9 +125,15 @@ def apply_coverage_to_checklists(
                 continue
             mapped = [r for r in rules if r.scanner == scanner and spec["ref_substring"] in (r.compliance_ref or "")]
             enabled = [r for r in mapped if r.enabled]
-            if not enabled or not c.files_scanned:
+            external = [
+                run.status for run in c.scanners
+                if run.status != "not_applicable"
+                and any(ref.startswith(_PREFIXES[scanner]) and spec["ref_substring"] in ref for ref in covered[run.id])
+            ]
+            scanned = [status for status in external if status in ("completed", "partial")]
+            if not (enabled or scanned) or not c.files_scanned:
                 item.status = "not_checked"
-            elif files_missed or len(enabled) < len(mapped):
+            elif files_missed or any(status != "completed" for status in external) or len(enabled) < len(mapped):
                 item.status = "incomplete"
             else:
                 item.status = "no_findings"

@@ -1,5 +1,6 @@
 """Main analysis orchestrator."""
 import threading
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ from app.core.models import (
 )
 from app.services.cis_controls import build_cis_checklist, scan_cis
 from app.services.coverage import apply_coverage_to_checklists, finish_coverage
+from app.services.external_scanners import Scanner, run_scanners
 from app.services.file_utils import Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.gdpr import build_gdpr_checklist, scan_gdpr
 from app.services.hipaa import build_hipaa_checklist, scan_hipaa
@@ -26,6 +28,7 @@ from app.services.pci_dss import build_pci_checklist, scan_pci
 from app.services.scanner_common import track_file_scan
 from app.services.security import check_dependencies, scan_file
 from app.services.soc2 import build_soc2_checklist, scan_soc2
+from app.services.weaknesses import merge_duplicates
 
 # Leave ~15k for system prompt and 16k for output; rest is code content
 _BUNDLE_TOKEN_BUDGET = 150_000
@@ -60,12 +63,16 @@ class CodeAnalyzer:
         max_ai_files: int | None = None,
         max_ai_file_size_kb: int | None = None,
         ai_concurrency: int = 1,
+        scanners: Sequence[Scanner] = (),
+        scanner_options: dict[str, Any] | None = None,
     ):
         self.llm = llm_client
         self.max_file_tokens = max_file_tokens
         self.max_ai_files = max_ai_files
         self.max_ai_file_size_kb = max_ai_file_size_kb
         self.ai_concurrency = ai_concurrency
+        self.scanners = scanners
+        self.scanner_options = scanner_options or {}
         self.cancel_event = cancel_event
         # Validated once at construction time so a bad id fails fast
         # (instead of crashing mid-analysis inside the LLM call).
@@ -91,6 +98,12 @@ class CodeAnalyzer:
             + scan_cis(abs_path, rel_path_str, language, content)
         )
 
+    def _merge_and_filter(self, found: list[Issue], coverage: ScanCoverage) -> list[Issue]:
+        merged = merge_duplicates(found)
+        kept = self._filter_false_positives(merged)
+        coverage.findings_suppressed += len(merged) - len(kept)
+        return kept
+
     def _filter_false_positives(self, issues: list[Issue]) -> list[Issue]:
         """Drop issues that match an FP mark in the store.
 
@@ -106,7 +119,7 @@ class CodeAnalyzer:
         kept: list[Issue] = []
         for issue in issues:
             if issue.rule_id is not None:
-                if fp_store.is_marked(issue.file, rule_id=issue.rule_id):
+                if any(fp_store.is_marked(issue.file, rule_id=r) for r in [issue.rule_id, *issue.also_found_by]):
                     continue
             else:
                 if fp_store.is_marked(issue.file, description_hash=hash_description(issue.description)):
@@ -134,14 +147,24 @@ class CodeAnalyzer:
         language_stats: dict = {}
         total = len(files)
 
-        if on_progress:
-            on_progress("Checking dependencies...", 0, total)
-        all_issues.extend(check_dependencies(repo_path))
-
         coverage = ScanCoverage()
+        external: dict[str, list[Issue]] = {}
+        if self.scanners:
+            coverage.scanners, found = run_scanners(
+                repo_path, self.scanners, cancel=self.cancel_event, on_progress=on_progress, **self.scanner_options,
+            )
+            self._check_cancel()
+            for issue in found:
+                external.setdefault(issue.file, []).append(issue)
+        if not any(s.id == "osv-scanner" and s.status == "completed" for s in coverage.scanners):
+            all_issues.extend(check_dependencies(repo_path))
+
         file_analyses = self._scan_files(
-            repo_path_obj, files, language_stats, all_issues, coverage, on_progress, total
+            repo_path_obj, files, language_stats, all_issues, coverage, on_progress, total, external
         )
+        # What is left is in files that the static rules do not read, such as lock files.
+        repo_issues = self._merge_and_filter([i for found in external.values() for i in found], coverage)
+        all_issues.extend(repo_issues)
 
         synthesis: dict = {}
         if mode != "static":
@@ -169,7 +192,7 @@ class CodeAnalyzer:
             "soc2": soc2_checklist, "owasp": owasp_checklist, "cis": cis_checklist,
         })
 
-        proj_issues = []
+        proj_issues = list(repo_issues)
         for pi in synthesis.get("project_level_issues") or []:
             try:
                 proj_issues.append(Issue(
@@ -200,7 +223,7 @@ class CodeAnalyzer:
             if sev_parts:
                 assessment += f", including {' and '.join(sev_parts)}"
             if mode == "static":
-                assessment += ". No LLM-based code review was performed; results reflect regex and pattern-matching only."
+                assessment += ". No LLM-based code review was performed; results come from static rules and scanners only."
 
         return ProjectReport(
             repo_name=repo_name,
@@ -233,7 +256,7 @@ class CodeAnalyzer:
     # Static rules: every file, whatever the AI limits are
     # ------------------------------------------------------------------
 
-    def _scan_files(self, repo_path_obj, files, language_stats, all_issues, coverage, on_progress, total):
+    def _scan_files(self, repo_path_obj, files, language_stats, all_issues, coverage, on_progress, total, external):
         file_analyses = []
         for i, (rel_path, language, size) in enumerate(files):
             self._check_cancel()
@@ -261,8 +284,7 @@ class CodeAnalyzer:
                 coverage.files_partly_scanned.append(UncheckedFile(
                     path=path, reason=f"{n} rule{'s' if n != 1 else ''} timed out",
                 ))
-            issues = self._filter_false_positives(found)
-            coverage.findings_suppressed += len(found) - len(issues)
+            issues = self._merge_and_filter(found + external.pop(rel_path.as_posix(), []), coverage)
             all_issues.extend(issues)
             file_analyses.append(FileAnalysis(
                 file_path=path, language=language, size_bytes=size,

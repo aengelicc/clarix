@@ -10,6 +10,7 @@ from pathlib import Path
 from app.core.models import SEVERITY_ORDER, ComplianceChecklistItem, Issue, Severity
 from app.services.scanner_common import scan_rules
 from app.services.sql_pattern import SQL_STRING_BUILDING_PATTERN
+from app.services.weaknesses import with_reference
 
 # (name, pattern, severity, owasp_ref, recommendation)
 OWASP_PATTERNS = [
@@ -246,6 +247,12 @@ OWASP_CHECKLIST_TEMPLATE = [
         "ref_substring": "A05:2021",
     },
     {
+        "section": "A06:2021",
+        "title": "Vulnerable and Outdated Components",
+        "description": "Dependencies with known vulnerabilities. Checked by OSV-Scanner.",
+        "ref_substring": "A06:2021",
+    },
+    {
         "section": "A07:2021",
         "title": "Identification and Authentication Failures",
         "description": "Confirmation of the user's identity, authentication, and session management is critical.",
@@ -281,10 +288,7 @@ def build_owasp_checklist(all_issues: list[Issue]) -> list[ComplianceChecklistIt
     """Map OWASP-tagged findings to category sections."""
     checklist: list[ComplianceChecklistItem] = []
     for item in OWASP_CHECKLIST_TEMPLATE:
-        relevant = [
-            i for i in all_issues
-            if i.compliance_ref and item["ref_substring"] in i.compliance_ref
-        ]
+        relevant = with_reference(all_issues, "A", item["ref_substring"])
         worst_idx = max(
             (SEVERITY_ORDER.index(i.severity.value) for i in relevant),
             default=-1,

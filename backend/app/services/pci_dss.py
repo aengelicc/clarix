@@ -3,6 +3,7 @@ from pathlib import Path
 
 from app.core.models import SEVERITY_ORDER, ComplianceChecklistItem, Issue, Severity
 from app.services.scanner_common import scan_rules
+from app.services.weaknesses import with_reference
 
 # (name, pattern, severity, pci_ref, recommendation)
 PCI_PATTERNS = [
@@ -80,6 +81,12 @@ PCI_PATTERNS = [
 
 PCI_CHECKLIST_TEMPLATE = [
     {
+        "section": "Req 2",
+        "title": "Apply Secure Configurations",
+        "description": "Configure system components securely. Checked by Checkov in infrastructure files.",
+        "ref_substring": "Secure Configuration",
+    },
+    {
         "section": "Req 3",
         "title": "Protect Stored Cardholder Data",
         "description": "Do not store prohibited data (CVV, track data). Encrypt stored PANs with strong cryptography.",
@@ -128,10 +135,7 @@ def build_pci_checklist(all_issues: list[Issue]) -> list[ComplianceChecklistItem
     """Map PCI-tagged findings to requirement sections."""
     checklist = []
     for item in PCI_CHECKLIST_TEMPLATE:
-        relevant = [
-            i for i in all_issues
-            if i.compliance_ref and item["ref_substring"] in i.compliance_ref
-        ]
+        relevant = with_reference(all_issues, "PCI-DSS", item["ref_substring"])
         worst_idx = max(
             (SEVERITY_ORDER.index(i.severity.value) for i in relevant),
             default=-1,
