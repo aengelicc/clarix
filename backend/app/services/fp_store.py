@@ -1,240 +1,95 @@
-"""False-positive tracking store.
+"""False-positive marks: findings that a person reviewed and wants left out.
 
-Why this exists: the LLM (and the static scanners) sometimes flag things
-that aren't actually problems — a test fixture, a vendor pattern that
-looks like a credential but isn't, a "TODO" that the team already
-knows about. Without a way to mark these, every scan is full of
-recurring noise. This module persists FP marks so subsequent scans
-filter them out.
+A mark hides one rule in one file of one project, or one AI finding by the text
+of its description. The report still lists every hidden finding with the reason
+that was given, so an auditor can see what was set aside.
 
-Storage:
-- A JSON file at `~/.clarix/fp_marks.json` (configurable via env).
-  Matches the rules.json pattern in `rules_store.py` — same locking
-  discipline, same mtime-based cache invalidation, same hand-rolled
-  shape so the file is inspectable by hand.
-
-Mark schema:
-  {
-    "marks": [
-      {
-        "id": "uuid4",
-        "file_path": "src/auth.py",
-        "rule_id": "sec-secret-001" | null,        # static scanner: rule_id
-        "description_hash": "sha256:..." | null,   # LLM-detected: hash of description
-        "reason": "Reviewed; this is a test fixture",
-        "marked_at": "2026-06-06T10:00:00+00:00",
-        "marked_by": "user"
-      }
-    ]
-  }
-
-A mark is considered to "match" an issue when:
-- `file_path` matches exactly, AND
-- either `rule_id` matches (for static issues) or `description_hash`
-  matches (for LLM issues). The two are not interchangeable — a mark
-  is either a static-scanner FP or an LLM FP, not both.
-
-Threading:
-- A `threading.RLock` guards reads and writes, same as `rules_store`.
-  The analyzer runs in a worker thread; the API can mutate from
-  another thread.
-
-Concurrency:
-- The cache is process-local and lost on restart. Re-reads from disk
-  on first call (mtime-based) and re-reads on mtime change. Concurrent
-  reads are fine; concurrent writes are serialized by the lock.
+Marks made before marks knew their project have none, and apply everywhere.
 """
-from __future__ import annotations
-
 import hashlib
-import json
+import logging
 import os
-import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-# Default location; ~/.clarix/ follows the XDG-ish pattern used by
-# many CLI tools. Can be overridden via the CLARIX_FP_MARKS_FILE env var.
-_DEFAULT_PATH = Path.home() / ".clarix" / "fp_marks.json"
+from app.services.json_store import JsonStore, in_data_dir
+
+log = logging.getLogger(__name__)
 
 
 def _marks_path() -> Path:
     override = os.environ.get("CLARIX_FP_MARKS_FILE")
-    return Path(override) if override else _DEFAULT_PATH
+    return Path(override) if override else in_data_dir("fp_marks.json")
 
 
-# Cache state: (mtime, marks_list). Marks are stored in insertion order
-# so GET returns a stable list.
-_cache: list[dict[str, Any]] | None = None
-_cache_mtime: float = 0.0
-_lock = threading.RLock()
-
-
-def _load() -> list[dict[str, Any]]:
-    """Load marks from disk, with mtime-based cache invalidation."""
-    global _cache, _cache_mtime
-    path = _marks_path()
-    with _lock:
-        if _cache is not None:
-            try:
-                current_mtime = path.stat().st_mtime
-            except FileNotFoundError:
-                current_mtime = 0.0
-            if current_mtime == _cache_mtime:
-                return _cache
-        return _read_from_disk(path)
-
-
-def _read_from_disk(path: Path) -> list[dict[str, Any]]:
-    global _cache, _cache_mtime
-    try:
-        mtime = path.stat().st_mtime
-    except FileNotFoundError:
-        _cache = []
-        _cache_mtime = 0.0
-        return _cache
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, OSError):
-        # Corrupt or unreadable — start clean rather than crash.
-        _cache = []
-        _cache_mtime = mtime
-        return _cache
-    _cache = data.get("marks", []) if isinstance(data, dict) else []
-    _cache_mtime = mtime
-    return _cache
-
-
-def _save(marks: list[dict[str, Any]]) -> None:
-    """Persist marks to disk and update the in-memory cache."""
-    global _cache, _cache_mtime
-    path = _marks_path()
-    with _lock:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"marks": marks}, f, indent=2, ensure_ascii=False)
-        _cache = list(marks)
-        _cache_mtime = path.stat().st_mtime
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
+_store = JsonStore(_marks_path)
 
 
 def hash_description(description: str) -> str:
-    """Stable, short fingerprint for an LLM issue description.
-
-    Used as the matching key for LLM FP marks. SHA-256 hex of the
-    description, prefix `sha256:` for self-documentation.
-    """
-    h = hashlib.sha256(description.encode("utf-8")).hexdigest()
-    return f"sha256:{h}"
+    return f"sha256:{hashlib.sha256(description.encode('utf-8')).hexdigest()}"
 
 
-def list_marks() -> list[dict[str, Any]]:
-    """Return all FP marks (copy — safe to mutate)."""
-    return list(_load())
+def _path(file_path: str) -> str:
+    return file_path.replace("\\", "/")
 
 
-def find_mark(
-    file_path: str,
-    rule_id: str | None = None,
-    description_hash: str | None = None,
-) -> dict[str, Any] | None:
-    """Return the mark that matches this issue, if there is one.
+def list_marks(project: str | None = None) -> list[dict[str, Any]]:
+    """Every mark, or those that apply to one project."""
+    return [m for m in _store.read().get("marks", []) if project is None or m.get("project") in (None, project)]
 
-    `rule_id` is matched against the mark's `rule_id`; `description_hash`
-    is matched against the mark's `description_hash`. A mark is
-    considered a match when file_path matches AND (rule_id matches OR
-    description_hash matches). Both fields on the mark side are
-    optional — see `add_mark` for the validation rules.
-    """
+
+def _matches(mark: dict[str, Any], file_path: str, rule_id: str | None, description_hash: str | None) -> bool:
+    return _path(mark["file_path"]) == _path(file_path) and (
+        rule_id is not None and mark.get("rule_id") == rule_id
+        or description_hash is not None and mark.get("description_hash") == description_hash
+    )
+
+
+def find_mark(file_path: str, rule_id: str | None = None, description_hash: str | None = None,
+              project: str | None = None) -> dict[str, Any] | None:
+    """The mark that hides this finding, if there is one."""
     if not file_path:
         return None
-    for mark in _load():
-        if mark.get("file_path") != file_path:
-            continue
-        if rule_id is not None and mark.get("rule_id") == rule_id:
-            return mark
-        if description_hash is not None and mark.get("description_hash") == description_hash:
-            return mark
-    return None
+    return next((m for m in _store.read().get("marks", [])
+                 if m.get("project") in (None, project) and _matches(m, file_path, rule_id, description_hash)), None)
 
 
-def is_marked(
-    file_path: str,
-    rule_id: str | None = None,
-    description_hash: str | None = None,
-) -> bool:
-    """True iff there's a mark that matches this issue."""
-    return find_mark(file_path, rule_id, description_hash) is not None
-
-
-def add_mark(
-    file_path: str,
-    reason: str = "",
-    rule_id: str | None = None,
-    description_hash: str | None = None,
-    marked_by: str = "user",
-) -> dict[str, Any]:
-    """Add an FP mark and return it. Idempotent: re-adding the same
-    mark (same file_path + same rule_id, or same file_path + same
-    description_hash) returns the existing mark without changing it.
-
-    Exactly one of `rule_id` or `description_hash` must be set —
-    a mark is either a static-scanner FP or an LLM FP, not both.
-    """
+def add_mark(file_path: str, reason: str = "", rule_id: str | None = None, description_hash: str | None = None,
+             marked_by: str = "user", project: str | None = None, description: str | None = None) -> dict[str, Any]:
+    """Add a mark and return it. A finding that is already marked keeps its first mark."""
     if not file_path:
         raise ValueError("file_path is required")
     if (rule_id is None) == (description_hash is None):
-        raise ValueError(
-            "Exactly one of rule_id (static-scanner FP) or description_hash "
-            "(LLM FP) must be set."
-        )
-    with _lock:
-        marks = list(_load())
-        for existing in marks:
-            if existing.get("file_path") != file_path:
-                continue
-            if rule_id is not None and existing.get("rule_id") == rule_id:
-                return existing
-            if description_hash is not None and existing.get("description_hash") == description_hash:
-                return existing
+        raise ValueError("Exactly one of rule_id (rules and scanners) or description_hash (AI findings) must be set.")
+    with _store.lock:
+        existing = find_mark(file_path, rule_id, description_hash, project)
+        if existing:
+            return existing
         mark = {
             "id": str(uuid.uuid4()),
-            "file_path": file_path,
+            "project": project,
+            "file_path": _path(file_path),
             "rule_id": rule_id,
             "description_hash": description_hash,
+            "description": description,
             "reason": reason,
             "marked_at": datetime.now(UTC).isoformat(),
             "marked_by": marked_by,
         }
-        marks.append(mark)
-        _save(marks)
+        _store.write({"marks": [*list_marks(), mark]})
+        log.info("False-positive mark %s added for %r in %r", mark["id"], rule_id or "an AI finding", mark["file_path"])
         return mark
 
 
 def remove_mark(mark_id: str) -> bool:
-    """Remove the mark with the given id. Returns True if removed."""
-    with _lock:
-        marks = list(_load())
-        new_marks = [m for m in marks if m.get("id") != mark_id]
-        if len(new_marks) == len(marks):
+    """Remove a mark. Returns False when there is none with this id."""
+    with _store.lock:
+        marks = list_marks()
+        kept = [m for m in marks if m.get("id") != mark_id]
+        if len(kept) == len(marks):
             return False
-        _save(new_marks)
+        _store.write({"marks": kept})
+        log.info("False-positive mark %s removed", mark_id)
         return True
-
-
-def clear() -> None:
-    """Drop every mark. Used by tests."""
-    global _cache, _cache_mtime
-    with _lock:
-        _save([])
-
-
-def size() -> int:
-    return len(_load())

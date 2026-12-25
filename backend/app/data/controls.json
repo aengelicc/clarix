@@ -1,0 +1,260 @@
+{
+ "hipaa": [
+  {
+   "section": "§164.308(a)(1)",
+   "title": "Administrative Safeguards — Security Management Process",
+   "description": "Risk analysis, risk management, sanction policy, and information system activity review.",
+   "ref_substring": "Security Management"
+  },
+  {
+   "section": "§164.312(a)(1)",
+   "title": "Technical Safeguards — Access Control",
+   "description": "Unique user identification, emergency access, automatic logoff, encryption/decryption.",
+   "ref_substring": "Access Control"
+  },
+  {
+   "section": "§164.312(b)",
+   "title": "Technical Safeguards — Audit Controls",
+   "description": "Mechanisms to record and examine activity in systems that contain ePHI.",
+   "ref_substring": "Audit Controls"
+  },
+  {
+   "section": "§164.312(c)(1)",
+   "title": "Technical Safeguards — Integrity",
+   "description": "Policies and procedures to protect ePHI from improper alteration or destruction.",
+   "ref_substring": "Integrity"
+  },
+  {
+   "section": "§164.312(d)",
+   "title": "Technical Safeguards — Person Authentication",
+   "description": "Verify the identity of persons seeking access to ePHI.",
+   "ref_substring": "Person Authentication"
+  },
+  {
+   "section": "§164.312(e)(1)",
+   "title": "Technical Safeguards — Transmission Security",
+   "description": "Guard against unauthorized access to ePHI transmitted over electronic networks.",
+   "ref_substring": "Transmission Security"
+  },
+  {
+   "section": "§164.312(e)(2)",
+   "title": "Technical Safeguards — Encryption at Rest",
+   "description": "Implement a mechanism to encrypt and decrypt ePHI stored on systems and portable media.",
+   "ref_substring": "Encryption"
+  }
+ ],
+ "pci": [
+  {
+   "section": "Req 2",
+   "title": "Apply Secure Configurations",
+   "description": "Configure system components securely. Checked by Checkov in infrastructure files.",
+   "ref_substring": "Secure Configuration"
+  },
+  {
+   "section": "Req 3",
+   "title": "Protect Stored Cardholder Data",
+   "description": "Do not store prohibited data (CVV, track data). Encrypt stored PANs with strong cryptography.",
+   "ref_substring": "Stored Cardholder Data"
+  },
+  {
+   "section": "Req 3.3",
+   "title": "Prohibited Data Storage",
+   "description": "CVV/CVC codes and full magnetic stripe track data must never be stored after authorization.",
+   "ref_substring": "Prohibited Data"
+  },
+  {
+   "section": "Req 4",
+   "title": "Encrypt Cardholder Data in Transit",
+   "description": "Use strong cryptography (TLS 1.2+) to safeguard cardholder data during transmission over open networks.",
+   "ref_substring": "Transmission Security"
+  },
+  {
+   "section": "Req 6",
+   "title": "Develop and Maintain Secure Systems",
+   "description": "Protect all system components from known vulnerabilities. Apply security patches; avoid hardcoded credentials.",
+   "ref_substring": "Security Vulnerabilities"
+  },
+  {
+   "section": "Req 8",
+   "title": "Identify and Authenticate Access",
+   "description": "Assign unique IDs, enforce strong authentication, and prohibit default or shared credentials.",
+   "ref_substring": "Authentication Management"
+  },
+  {
+   "section": "Req 10",
+   "title": "Log and Monitor All Access",
+   "description": "Implement audit logging for all access to cardholder data and critical system components.",
+   "ref_substring": "Audit Logging"
+  }
+ ],
+ "gdpr": [
+  {
+   "section": "Art. 5",
+   "title": "Principles of Processing",
+   "description": "Personal data must be processed lawfully, minimized, accurate, time-limited, secure, and with accountability.",
+   "ref_substring": "Art. 5"
+  },
+  {
+   "section": "Art. 7",
+   "title": "Conditions for Consent",
+   "description": "Consent must be freely given, specific, informed, and unambiguous. Pre-ticked boxes and bundled consent are invalid.",
+   "ref_substring": "Art. 7"
+  },
+  {
+   "section": "Art. 32",
+   "title": "Security of Processing",
+   "description": "Implement pseudonymization, encryption, resilience, and regular security testing appropriate to the risk.",
+   "ref_substring": "Art. 32"
+  },
+  {
+   "section": "Art. 44",
+   "title": "International Data Transfers",
+   "description": "Personal data transfers outside the EEA require adequate safeguards: SCCs, BCRs, or adequacy decisions.",
+   "ref_substring": "Art. 44"
+  },
+  {
+   "section": "Art. 5(1)(e)",
+   "title": "Storage Limitation",
+   "description": "Personal data must be kept no longer than necessary and deleted or anonymized when the purpose expires.",
+   "ref_substring": "Storage Limitation"
+  }
+ ],
+ "soc2": [
+  {
+   "section": "CC6.1",
+   "title": "Logical and Physical Access Controls",
+   "description": "Restrict logical access to authorized users; implement authentication, authorization, and access revocation.",
+   "ref_substring": "CC6.1"
+  },
+  {
+   "section": "CC6.3",
+   "title": "Access Provisioning and Deprovisioning",
+   "description": "Manage credentials and access rights through a formal provisioning process; remove or rotate when no longer needed.",
+   "ref_substring": "CC6.3"
+  },
+  {
+   "section": "CC6.6",
+   "title": "External Threats",
+   "description": "Implement controls to prevent unauthorized access from external sources including network segmentation and CORS policy.",
+   "ref_substring": "CC6.6"
+  },
+  {
+   "section": "CC6.7",
+   "title": "Transmission Controls",
+   "description": "Protect data in transit using encryption (TLS 1.2+) and enforce HTTPS for all production endpoints.",
+   "ref_substring": "CC6.7"
+  },
+  {
+   "section": "CC6.8",
+   "title": "Input Validation and Processing Integrity",
+   "description": "Validate and sanitize all external inputs to prevent injection attacks and unauthorized data processing.",
+   "ref_substring": "CC6.8"
+  },
+  {
+   "section": "CC7.2",
+   "title": "System Monitoring",
+   "description": "Monitor system components for anomalies, alert on security events, and maintain operational visibility.",
+   "ref_substring": "CC7.2"
+  },
+  {
+   "section": "CC7.3",
+   "title": "Audit Logging",
+   "description": "Record and retain audit logs for all privileged, security-relevant, and data-modifying operations.",
+   "ref_substring": "CC7.3"
+  }
+ ],
+ "owasp": [
+  {
+   "section": "A01:2021",
+   "title": "Broken Access Control",
+   "description": "Restrictions on what authenticated users are allowed to do are often not properly enforced.",
+   "ref_substring": "A01:2021"
+  },
+  {
+   "section": "A02:2021",
+   "title": "Cryptographic Failures",
+   "description": "Failures related to cryptography that lead to exposure of sensitive data.",
+   "ref_substring": "A02:2021"
+  },
+  {
+   "section": "A03:2021",
+   "title": "Injection",
+   "description": "Application is vulnerable when user-supplied data is not validated, filtered, or sanitised.",
+   "ref_substring": "A03:2021"
+  },
+  {
+   "section": "A05:2021",
+   "title": "Security Misconfiguration",
+   "description": "Missing appropriate security hardening, improperly configured permissions, default accounts, verbose errors.",
+   "ref_substring": "A05:2021"
+  },
+  {
+   "section": "A06:2021",
+   "title": "Vulnerable and Outdated Components",
+   "description": "Dependencies with known vulnerabilities. Checked by OSV-Scanner.",
+   "ref_substring": "A06:2021"
+  },
+  {
+   "section": "A07:2021",
+   "title": "Identification and Authentication Failures",
+   "description": "Confirmation of the user's identity, authentication, and session management is critical.",
+   "ref_substring": "A07:2021"
+  },
+  {
+   "section": "A08:2021",
+   "title": "Software and Data Integrity Failures",
+   "description": "Code and infrastructure that do not protect against integrity violations, e.g., insecure deserialisation, CI/CD without integrity checks.",
+   "ref_substring": "A08:2021"
+  },
+  {
+   "section": "A09:2021",
+   "title": "Security Logging and Monitoring Failures",
+   "description": "Insufficient logging and monitoring impedes detection of breaches and incident response.",
+   "ref_substring": "A09:2021"
+  },
+  {
+   "section": "A10:2021",
+   "title": "Server-Side Request Forgery (SSRF)",
+   "description": "SSRF flaws occur when fetching a remote resource without validating the user-supplied URL.",
+   "ref_substring": "A10:2021"
+  }
+ ],
+ "cis": [
+  {
+   "section": "3.11",
+   "title": "Encrypt Sensitive Data at Rest",
+   "description": "Protect sensitive data with encryption at rest. Use strong, well-vetted encryption algorithms.",
+   "ref_substring": "CIS v8 3"
+  },
+  {
+   "section": "4.x",
+   "title": "Secure Configuration",
+   "description": "Establish and maintain a secure configuration process for enterprise assets and software.",
+   "ref_substring": "CIS v8 4"
+  },
+  {
+   "section": "5.x",
+   "title": "Account Management",
+   "description": "Use processes and tools to assign and manage authorisation to credentials for user accounts.",
+   "ref_substring": "CIS v8 5"
+  },
+  {
+   "section": "6.x",
+   "title": "Access Control Management",
+   "description": "Use processes and tools to create, assign, manage, and revoke access credentials and privileges.",
+   "ref_substring": "CIS v8 6"
+  },
+  {
+   "section": "8.x",
+   "title": "Audit Log Management",
+   "description": "Collect, alert, review, and retain audit logs of events that could help detect, understand, or recover from an attack.",
+   "ref_substring": "CIS v8 8"
+  },
+  {
+   "section": "16.x",
+   "title": "Application Software Security",
+   "description": "Manage the security life cycle of in-house developed, hosted, or acquired software to prevent, detect, and remediate security weaknesses.",
+   "ref_substring": "CIS v8 16"
+  }
+ ]
+}

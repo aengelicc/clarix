@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { MarkButton } from './FalsePositives';
 import { Filter, Search, ChevronDown, ChevronUp, FileWarning } from 'lucide-react';
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -41,7 +42,7 @@ function ComplianceBadge({ complianceRef }) {
   return <span className={`badge font-mono text-xs ${cls}`}>{label}</span>;
 }
 
-export default function IssueList({ issues, title, notChecked = false }) {
+export default function IssueList({ issues, title, marks, notChecked = false }) {
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState(['critical', 'high', 'medium', 'low']);
   const [expandedIssue, setExpandedIssue] = useState(null);
@@ -66,7 +67,7 @@ export default function IssueList({ issues, title, notChecked = false }) {
         <h3 className="text-lg font-medium text-slate-900">{notChecked ? `${title}: Not Checked` : `No ${title} Found`}</h3>
         <p className="text-slate-500 mt-1">
           {notChecked
-            ? 'Static rules only look for security issues. Run an AI review to check for these.'
+            ? 'Nothing in this scan looked for these. An AI review does.'
             : 'No issues in this category among the files that were checked.'}
         </p>
       </div>
@@ -175,6 +176,7 @@ export default function IssueList({ issues, title, notChecked = false }) {
                     </pre>
                   </div>
                 )}
+                {marks && <MarkButton issue={issue} marks={marks} />}
               </div>
             )}
           </div>

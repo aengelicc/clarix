@@ -268,21 +268,21 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
               />
             </div>
 
-            {/* Frameworks multi-select (only when LLM is engaged) */}
-            <div className={config.analysis_mode === 'static' ? 'opacity-40 pointer-events-none select-none' : ''}>
+            {/* Frameworks multi-select */}
+            <div>
               <div className="flex items-baseline justify-between mb-2">
                 <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
                   Compliance Frameworks
                 </span>
                 <span className="text-xs text-slate-400">
                   {config.frameworks.length === 0
-                    ? 'None — using generic prompt'
+                    ? 'None'
                     : `${config.frameworks.length} selected`}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mb-2">
-                Pick one or more to focus the AI on. Each framework's requirements
-                are cited in findings. Leave empty for a generic review.
+                The report opens with the one you pick, and an AI review focuses on it.
+                Findings are always mapped to all six.
               </p>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
                 {[

@@ -1,7 +1,7 @@
 """Smoke tests for the existing security scanner plus the new gap-fill rules."""
 import pytest
 
-from app.services.security import scan_file
+from app.services.scanner_common import scan_rules
 
 
 @pytest.fixture
@@ -11,7 +11,7 @@ def rel_path(tmp_path):
 
 
 def _scan(content: str, rel: str, lang: str = "Python"):
-    return scan_file(file_path=rel, relative_path=rel, language=lang, content=content)
+    return scan_rules(rel, lang, content, scanner="security")
 
 
 def test_aws_access_key_still_fires(rel_path):

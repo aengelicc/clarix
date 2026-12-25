@@ -8,8 +8,8 @@ so only files without a reply, or changed since, are sent to the AI again.
 API keys and tokens are held in memory while a scan runs and are never saved.
 """
 import json
+import logging
 import threading
-import traceback
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -22,6 +22,8 @@ from app.services.compare import paths_from
 from app.services.fix_plan import FixPlan
 from app.services.ingestion import is_remote
 from app.services.pipeline import ScanError, run_analysis, scan_mode
+
+log = logging.getLogger(__name__)
 
 _SECRETS = {"api_key", "github_pat"}
 
@@ -102,8 +104,7 @@ def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
     except ScanError as e:
         _set_status(scan_id, "failed", str(e))
     except Exception:
-        print(f"[scan {scan_id}] failed", flush=True)
-        traceback.print_exc()
+        log.exception("Scan %s failed", scan_id)
         _set_status(scan_id, "failed", "The scan failed due to an internal error. Check server logs for details.")
     finally:
         if has_slot:
@@ -166,6 +167,9 @@ def delete(scan_id: str) -> None:
         with database.connect() as db:
             db.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
             db.execute("DELETE FROM plans WHERE scan_id = ?", (scan_id,))
+            db.execute("DELETE FROM load_tests WHERE status != 'running' AND source NOT IN "
+                       "(SELECT trim(json_extract(request, '$.source')) FROM scans)")
+    log.info("Scan %s deleted", scan_id)
 
 
 def _summary(row) -> ScanSummary:

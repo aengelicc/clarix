@@ -4,11 +4,16 @@ import hashlib
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.api.analysis import check_source
+from app.core.auth import is_local_request
+from app.core.config import settings
+from app.core.fp_models import FindingMark, FPMark
 from app.core.models import AnalyzeRequest, PlanRequest, ProjectReport, ResumeRequest, ScanSummary
-from app.services import scans
+from app.services import fp_store, load_jobs, scans
 from app.services.audit_report import build_audit_report
-from app.services.compare import Comparison, compare, load_report
+from app.services.compare import Comparison, compare, findings, load_report
 from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
+from app.services.ingestion import project_key
+from app.services.load_test import LOCAL_HOSTS, LoadTestError, LoadTestRequest, check_hosts, hosts_from_settings
 from app.services.pipeline import ScanError, build_llm, check_request
 
 router = APIRouter()
@@ -29,6 +34,10 @@ def _get(scan_id: str) -> ScanSummary:
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found.")
     return scan
+
+
+def _source(scan_id: str) -> str:
+    return _get(scan_id).source.strip()
 
 
 @router.post("/scans", response_model=ScanSummary, status_code=202)
@@ -155,7 +164,8 @@ def get_audit_report(scan_id: str, baseline: str | None = None, framework: str |
     comparison = _compare(scan_id, report, baseline)
     try:
         saved = scans.get_report(scan_id) or ""
-        page = build_audit_report(report, comparison, framework, hashlib.sha256(saved.encode()).hexdigest())
+        page = build_audit_report(report, comparison, framework, hashlib.sha256(saved.encode()).hexdigest(),
+                                  load_jobs.latest_result(_source(scan_id)))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return Response(
@@ -163,6 +173,62 @@ def get_audit_report(scan_id: str, baseline: str | None = None, framework: str |
         headers={"Content-Disposition": 'attachment; filename="clarix-audit-report.html"',
                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"},
     )
+
+
+# --- false positives -----------------------------------------------------------
+
+
+@router.get("/scans/{scan_id}/false-positives", response_model=list[FPMark])
+def list_false_positives(scan_id: str):
+    """The marks that the next scan of this code will apply."""
+    return [FPMark(**m) for m in fp_store.list_marks(project_key(_source(scan_id)))]
+
+
+@router.post("/scans/{scan_id}/false-positives", response_model=FPMark, status_code=201)
+def mark_false_positive(scan_id: str, body: FindingMark):
+    """Leave a finding out of later scans of this code. They still list it, with the reason."""
+    source = _source(scan_id)
+    if not any((i.file, i.rule_id, i.description) == (body.file, body.rule_id, body.description)
+               for i in findings(_report(scan_id))):
+        raise HTTPException(status_code=404, detail="This finding is not in the report.")
+    return FPMark(**fp_store.add_mark(
+        body.file, reason=body.reason, rule_id=body.rule_id, project=project_key(source),
+        description=body.description,
+        description_hash=None if body.rule_id else fp_store.hash_description(body.description),
+    ))
+
+
+# --- load tests -------------------------------------------------------------------
+
+
+@router.get("/scans/{scan_id}/load-tests", response_model=list[load_jobs.LoadTest])
+def list_load_tests(scan_id: str):
+    """Load tests of the application that this code is for, newest first."""
+    return load_jobs.list_for(_source(scan_id))
+
+
+@router.post("/scans/{scan_id}/load-tests", response_model=load_jobs.LoadTest, status_code=202)
+def start_load_test(scan_id: str, body: LoadTestRequest, http_request: Request):
+    """Start a load test. It can only go to hosts in LOAD_TEST_HOSTS, or to this machine for people who sit at it."""
+    source = _source(scan_id)
+    allowed = hosts_from_settings() if settings.load_test_hosts else LOCAL_HOSTS if is_local_request(http_request) else ()
+    try:
+        check_hosts(body.urls, allowed)
+        return load_jobs.start(source, body, list(allowed))
+    except LoadTestError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except load_jobs.LoadTestBusy:
+        raise HTTPException(status_code=409, detail="Another load test is running. Wait for it to finish.") from None
+
+
+@router.post("/load-tests/{test_id}/cancel", status_code=204)
+def cancel_load_test(test_id: str):
+    load_jobs.cancel(test_id)
+
+
+@router.delete("/load-tests/{test_id}", status_code=204)
+def delete_load_test(test_id: str):
+    load_jobs.delete(test_id)
 
 
 @router.post("/scans/{scan_id}/cancel", response_model=ScanSummary)

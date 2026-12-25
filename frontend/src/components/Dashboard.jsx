@@ -1,5 +1,5 @@
 import { useState, Component } from 'react';
-import { ArrowLeft, Download, FileText, Code2, Shield, Bug, Zap, Hammer, HeartPulse, AlertOctagon, Settings2, ListChecks, GitCompare, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Code2, Shield, Bug, Zap, Hammer, HeartPulse, AlertOctagon, Settings2, ListChecks, GitCompare, Network, RefreshCw } from 'lucide-react';
 
 class TabErrorBoundary extends Component {
   constructor(props) {
@@ -28,8 +28,12 @@ class TabErrorBoundary extends Component {
 import CoverageNotice, { SCANNER_STATUS, ScannerList } from './CoverageNotice';
 import { apiFetch, errorMessage } from '../lib/api';
 import { downloadBlob } from '../lib/download';
+import { useMarks } from '../hooks/useMarks';
+import ArchitectureMap from './ArchitectureMap';
 import Changes from './Changes';
+import { MarkList } from './FalsePositives';
 import FixPlan from './FixPlan';
+import LoadTests from './LoadTests';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
 import FileExplorer from './FileExplorer';
@@ -44,6 +48,7 @@ const TABS = [
   { id: 'security', label: 'Security', icon: Shield },
   { id: 'bugs', label: 'Bugs', icon: Bug },
   { id: 'performance', label: 'Performance', icon: Zap },
+  { id: 'architecture', label: 'Architecture', icon: Network },
   { id: 'refactoring', label: 'Refactoring', icon: Hammer },
   { id: 'compliance', label: 'Compliance', icon: HeartPulse },
   { id: 'files', label: 'Files', icon: Code2 },
@@ -52,7 +57,14 @@ const TABS = [
 
 export default function Dashboard({ report, scanId, scans, config, error, onRescan, onReset }) {
   const [activeTab, setActiveTab] = useState('overview');
+  const marks = useMarks(scanId);
   const aiReviewed = report.coverage?.ai.files_reviewed > 0;
+  const speedChecked = aiReviewed || report.coverage?.scanners?.some(
+    (s) => ['ruff', 'oxlint', 'codemap'].includes(s.id) && ['completed', 'partial'].includes(s.status),
+  );
+  // The framework picked for the scan is the first one shown. With several, plans and audits start with all of them.
+  const chosen = report.metadata?.frameworks || [];
+  const framework = chosen.length === 1 ? chosen[0] : '';
 
   const filename = `clarix_${report.repo_name.replace(/[^\w.-]+/g, '_')}`;
 
@@ -167,13 +179,24 @@ export default function Dashboard({ report, scanId, scans, config, error, onResc
       <div className="min-h-[400px]">
         <TabErrorBoundary key={activeTab}>
           {activeTab === 'overview' && <ProjectOverview report={report} />}
-          {activeTab === 'plan' && <FixPlan scanId={scanId} config={config} />}
-          {activeTab === 'changes' && <Changes scanId={scanId} scans={scans} />}
-          {activeTab === 'security' && <IssueList issues={getIssuesByCategory(report, 'security')} title="Security Findings" />}
-          {activeTab === 'bugs' && <IssueList issues={getIssuesByCategory(report, 'bug')} title="Bugs" notChecked={!aiReviewed} />}
-          {activeTab === 'performance' && <IssueList issues={getIssuesByCategory(report, 'performance')} title="Performance Issues" notChecked={!aiReviewed} />}
-          {activeTab === 'refactoring' && <IssueList issues={getIssuesByCategory(report, 'refactoring')} title="Refactoring Opportunities" notChecked={!aiReviewed} />}
-          {activeTab === 'compliance' && <ComplianceOverview report={report} />}
+          {activeTab === 'plan' && <FixPlan scanId={scanId} config={config} framework={framework} />}
+          {activeTab === 'changes' && (
+            <div className="space-y-4">
+              <Changes scanId={scanId} scans={scans} framework={framework} />
+              <MarkList marks={marks} />
+            </div>
+          )}
+          {activeTab === 'security' && <IssueList issues={getIssuesByCategory(report, 'security')} title="Security Findings" marks={marks} />}
+          {activeTab === 'bugs' && <IssueList issues={getIssuesByCategory(report, 'bug')} title="Bugs" marks={marks} notChecked={!aiReviewed} />}
+          {activeTab === 'performance' && (
+            <div className="space-y-4">
+              <LoadTests scanId={scanId} />
+              <IssueList issues={getIssuesByCategory(report, 'performance')} title="Performance Issues" marks={marks} notChecked={!speedChecked} />
+            </div>
+          )}
+          {activeTab === 'architecture' && <ArchitectureMap map={report.code_map} />}
+          {activeTab === 'refactoring' && <IssueList issues={getIssuesByCategory(report, 'refactoring')} title="Refactoring Opportunities" marks={marks} notChecked={!speedChecked} />}
+          {activeTab === 'compliance' && <ComplianceOverview report={report} framework={chosen[0]} />}
           {activeTab === 'files' && <FileExplorer fileAnalyses={report.file_analyses} />}
           {activeTab === 'rules' && <RulesManager />}
         </TabErrorBoundary>
@@ -244,6 +267,14 @@ function generateMarkdown(report) {
   report.languages?.forEach(l => {
     md += `| ${l.language} | ${l.file_count} | ${l.line_count} |\n`;
   });
+  if (report.code_map) {
+    const map = report.code_map;
+    md += `\n## Architecture\n\n${map.files} files with ${map.links} imports between them and ${map.circles} import circle${map.circles === 1 ? '' : 's'}.\n\n`;
+    md += `| Folder | Files | Lines | Uses |\n|---|---|---|---|\n`;
+    map.folders.forEach((f) => {
+      md += `| ${f.name} | ${f.files} | ${f.lines} | ${Object.keys(f.uses).join(', ')} |\n`;
+    });
+  }
   md += `\n## Issues\n\n`;
   const allIssues = [];
   report.file_analyses?.forEach(fa => allIssues.push(...(fa.issues || [])));

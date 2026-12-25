@@ -16,11 +16,14 @@ ignore every older reply.
 from __future__ import annotations
 
 import hashlib
+import logging
 import sqlite3
 import threading
 import time
 
 from app.services import database
+
+log = logging.getLogger(__name__)
 
 # Bump this whenever the system prompts in `llm.py` change in a way that
 # would change the LLM's output for the same input. Bumping forces a clean
@@ -115,7 +118,7 @@ def set(
             ).rowcount
     except (OSError, sqlite3.Error) as e:
         # A full disk must not throw away a reply that has been paid for.
-        print(f"[llm_cache] reply not saved: {type(e).__name__}", flush=True)
+        log.warning("AI reply not saved: %s", type(e).__name__)
         return
     with _lock:
         _stats["stores"] += 1

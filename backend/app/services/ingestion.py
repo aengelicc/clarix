@@ -1,5 +1,6 @@
 """Repository ingestion: GitHub clone and local path handling."""
 import base64
+import logging
 import os
 import shutil
 import tempfile
@@ -9,6 +10,8 @@ from urllib.parse import urlparse
 from git import Repo
 
 from app.services.database import clones_dir
+
+log = logging.getLogger(__name__)
 
 
 class IngestionError(ValueError):
@@ -71,6 +74,13 @@ def _clone_env(clone_url: str, pat: str | None) -> dict[str, str]:
     return env
 
 
+def project_key(source: str) -> str:
+    """Names the project that a source belongs to: the address of a repository, or a folder."""
+    if is_remote(source):
+        return normalize_repo_url(source).removesuffix(".git").lower()
+    return str(Path(source).resolve())
+
+
 def clone_repo(url: str, pat: str | None = None) -> str:
     clone_url = normalize_repo_url(url)
     temp_dir = tempfile.mkdtemp(prefix="clarix_", dir=clones_dir())
@@ -79,7 +89,7 @@ def clone_repo(url: str, pat: str | None = None) -> str:
         return temp_dir
     except Exception as e:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        print(f"[ingestion] clone failed: {type(e).__name__} status={getattr(e, 'status', None)}", flush=True)
+        log.warning("Clone failed: %s, status %s", type(e).__name__, getattr(e, "status", None))
         raise IngestionError(
             "The repository could not be cloned. Check the URL, and for a private repository check the token."
         ) from None

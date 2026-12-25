@@ -16,13 +16,24 @@ class FPMarkCreate(BaseModel):
         default=None, description="sha256 of the LLM issue description; use fp_store.hash_description()"
     )
     marked_by: str = Field(default="user", description="Identity of the marker (user, ci, etc.)")
+    project: str | None = Field(default=None, description="Repository or folder the mark is for. Empty means all.")
+
+
+class FindingMark(BaseModel):
+    """One finding of a report, as the report shows it."""
+    file: str = Field(..., min_length=1)
+    rule_id: str | None = None
+    description: str
+    reason: str = Field(..., min_length=1, description="Shown to auditors")
 
 
 class FPMark(BaseModel):
     id: str
+    project: str | None = None  # none on marks from older versions, which apply everywhere
     file_path: str
     rule_id: str | None = None
     description_hash: str | None = None
+    description: str | None = None  # of the finding that was marked
     reason: str = ""
     marked_at: str
     marked_by: str = "user"

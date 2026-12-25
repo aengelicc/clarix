@@ -53,17 +53,8 @@ class Issue(BaseModel):
 ChecklistStatus = Literal["fail", "no_findings", "incomplete", "not_checked"]
 
 
-class HipaaChecklistItem(BaseModel):
-    section: str
-    title: str
-    description: str
-    findings_count: int
-    status: str  # see ChecklistStatus
-    worst_severity: str | None = None
-
-
 class ComplianceChecklistItem(BaseModel):
-    framework: str
+    framework: str = ""
     section: str
     title: str
     description: str
@@ -142,6 +133,29 @@ class ScanCoverage(BaseModel):
     notes: list[str] = Field(default_factory=list)  # the gaps above, in words
 
 
+class CodeFolder(BaseModel):
+    name: str
+    files: int
+    lines: int
+    uses: dict[str, int] = Field(default_factory=dict)  # other folder to how many imports of it
+
+
+class CodeFile(BaseModel):
+    file: str
+    used_by: int
+    uses: int
+
+
+class CodeMap(BaseModel):
+    """How the Python and JavaScript/TypeScript files depend on each other. See app/services/codemap.py."""
+    files: int
+    lines: int
+    links: int  # imports between files of the project
+    circles: int
+    folders: list[CodeFolder] = Field(default_factory=list)
+    most_used: list[CodeFile] = Field(default_factory=list)
+
+
 class LanguageBreakdown(BaseModel):
     language: str
     file_count: int
@@ -157,13 +171,14 @@ class ProjectReport(BaseModel):
     file_analyses: list[FileAnalysis] = Field(default_factory=list)
     project_level_issues: list[Issue] = Field(default_factory=list)
     security_findings: list[Issue] = Field(default_factory=list)
-    hipaa_checklist: list[HipaaChecklistItem] = Field(default_factory=list)
+    hipaa_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     pci_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     gdpr_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     soc2_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     owasp_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     cis_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     coverage: ScanCoverage | None = None
+    code_map: CodeMap | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     generated_at: str = ""
 

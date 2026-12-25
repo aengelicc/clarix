@@ -117,10 +117,7 @@ def test_excluding_a_file_does_not_fix_it(repo):
     (SecurityRuleUpdate(enabled=False), "was turned off"),
     (SecurityRuleUpdate(pattern="never matches this"), "was changed between the scans"),
 ])
-def test_changing_a_rule_does_not_fix_anything(repo, tmp_path, monkeypatch, update, reason):
-    rules = tmp_path / "rules.json"
-    rules.write_text(json.dumps([r.model_dump(mode="json") for r in rules_store.get_all_rules()]))
-    monkeypatch.setattr(rules_store, "DATA_FILE", rules)
+def test_changing_a_rule_does_not_fix_anything(repo, update, reason):
     (repo / "a.py").write_text(EVAL)
     before = _scan(repo)
     for issue in before.file_analyses[0].issues:

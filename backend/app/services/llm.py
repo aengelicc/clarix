@@ -1,10 +1,13 @@
 """Unified LLM client for OpenAI and Anthropic."""
 import json
+import logging
 import os
 import re
 from typing import Any
 
 from app.services.framework_prompts import get_framework_block
+
+log = logging.getLogger(__name__)
 
 # How many file summaries the architecture review reads.
 SYNTHESIS_FILE_LIMIT = 30
@@ -190,6 +193,7 @@ If no issues are found, return {"issues": [], "summary": "No significant issues 
         file_summaries: list,
         all_issues: list,
         frameworks: list[str] | None = None,
+        structure: str = "",
     ) -> dict[str, Any]:
         framework_block = get_framework_block(frameworks)
         system_prompt = framework_block + """You are a principal engineer conducting an architecture and deployment readiness review.
@@ -229,7 +233,8 @@ Return ONLY JSON:
 
 Risk score: 0-100 where 0 = pristine, 100 = critical issues blocking deployment."""
 
-        context = "## File Summaries\n\n"
+        context = f"## Structure\n\n{structure}\n\n" if structure else ""
+        context += "## File Summaries\n\n"
         for fs in file_summaries[:SYNTHESIS_FILE_LIMIT]:
             context += f"### {fs['file_path']} ({fs['language']})\n"
             context += f"Summary: {fs['summary']}\n"
@@ -314,7 +319,7 @@ Focus on real, actionable issues. Do not pad with minor style nits."""
         response_text = self._call_llm(system_prompt, user_prompt, max_tokens=16384)
         parsed = self._extract_json(response_text)
         if parsed is None:
-            print("[analyze_bundle] response could not be parsed", flush=True)
+            log.warning("The AI reply to a bundle could not be read")
             return {
                 "issues": [],
                 "project_level_issues": [],

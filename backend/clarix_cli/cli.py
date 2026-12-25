@@ -6,6 +6,7 @@ Subcommands:
 - plan    Turn a JSON report into a list of fix tasks, with AI steps if asked.
 - compare Show what was fixed, what is left and what is new between two JSON reports.
 - audit   Write an HTML report for an auditor from a JSON report.
+- load    Measure how a running application copes with more and more users.
 - rules   List all built-in rules (or filter by scanner).
 - version Print the Clarix version and exit.
 
@@ -128,6 +129,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     audit = sub.add_parser("audit", help="Write an HTML report for an auditor from a JSON report.")
     audit.add_argument("report", help="JSON report of the latest scan.")
+    audit.add_argument("--load-test", default=None, metavar="RESULT", help="JSON result of `clarix load --format json`.")
     audit.add_argument("--baseline", default=None, metavar="REPORT", help="JSON report of an earlier scan.")
     audit.add_argument("--framework", choices=frameworks, default=None, help="Only this framework (default: all).")
     audit.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
@@ -147,6 +149,24 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # --- scanners -----------------------------------------------------------
     sub.add_parser("scanners", help="Show which external scanners are installed, and how to add the rest.")
+
+    # --- load ---------------------------------------------------------------
+    load = sub.add_parser(
+        "load", help="Measure how a running application copes with more and more users.",
+        description="Sends read-only (GET) requests with Vegeta. Only test systems that you own: this can take one down.",
+    )
+    load.add_argument("urls", nargs="+", metavar="URL", help="Pages to request, on this machine unless --allow-host is given.")
+    load.add_argument("--allow-host", action="append", default=[], metavar="HOST",
+                      help="Also allow this host. Repeat for more. Adds to LOAD_TEST_HOSTS.")
+    load.add_argument("--users", default="1,5,10,25,50", help="Simulated users in each step (default: 1,5,10,25,50).")
+    load.add_argument("--seconds", type=int, default=10, help="Length of each step (default: 10).")
+    load.add_argument("--max-p95", type=int, default=500, metavar="MS",
+                      help="95%% of the replies must be at least this fast (default: 500).")
+    load.add_argument("--max-errors", type=float, default=1, metavar="PERCENT", help="Failed requests allowed (default: 1).")
+    load.add_argument("--header", action="append", default=[], metavar="'NAME: VALUE'",
+                      help="Send this header, such as a session cookie. Repeat for more.")
+    load.add_argument("--format", "-f", choices=("text", "json"), default="text")
+    load.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
 
     # --- version ------------------------------------------------------------
     sub.add_parser("version", help="Print Clarix version and exit.")
@@ -177,6 +197,10 @@ def _format_text(report, issues, *, use_color: bool) -> str:
     lines.append(f"{c_bold}Clarix scan: {report.repo_name}{c_reset}")
     lines.append(f"{c_dim}files analyzed: {(report.metadata or {}).get('total_files_analyzed', 0)}  "
                  f"issues shown: {len(issues)}{c_reset}")
+    if report.code_map:
+        m = report.code_map
+        lines.append(f"{c_dim}code map: {m.files:,} files, {m.links:,} imports between them, "
+                     f"{m.circles} import circle{'' if m.circles == 1 else 's'}{c_reset}")
     for note in (report.coverage.notes if report.coverage else []):
         lines.append(f"{c_yellow}not checked: {note}{c_reset}")
     lines.append("")
@@ -242,6 +266,7 @@ def _run_scan(args: argparse.Namespace) -> int:
     from app.services.compare import compare, files_with_findings
     from app.services.external_scanners import select
     from app.services.file_utils import discover_files, no_files_message
+    from app.services.ingestion import project_key
     from app.services.sarif import all_issues
 
     path = Path(args.path).resolve()
@@ -280,6 +305,7 @@ def _run_scan(args: argparse.Namespace) -> int:
         return EXIT_SCAN_ERROR
 
     analyzer = CodeAnalyzer(  # CLI is static-only by design
+        project=project_key(args.path),
         llm_client=None,
         scanners=scanners,
         scanner_options={
@@ -420,20 +446,72 @@ def _run_compare(args: argparse.Namespace) -> int:
 def _run_audit(args: argparse.Namespace) -> int:
     from app.services.audit_report import build_audit_report
     from app.services.compare import compare
+    from app.services.load_test import LoadTestResult
     report = _read_report(args.report)
     baseline = _read_report(args.baseline) if args.baseline else None
     if not report or (args.baseline and not baseline):
         return EXIT_USAGE
+    load_test = None
+    if args.load_test:
+        try:
+            load_test = LoadTestResult.model_validate_json(Path(args.load_test).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            print(f"error: {args.load_test} is not a load test result. Make one with: clarix load URL --format json -o FILE",
+                  file=sys.stderr)
+            return EXIT_USAGE
     try:
         page = build_audit_report(
             report, compare(baseline, report) if baseline else None, args.framework,
-            hashlib.sha256(Path(args.report).read_bytes()).hexdigest(),
+            hashlib.sha256(Path(args.report).read_bytes()).hexdigest(), load_test,
         )
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
     _write(page, args.output)
     return EXIT_OK
+
+
+def _run_load(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from app.services.load_test import LOCAL_HOSTS, LoadTestError, LoadTestRequest, hosts_from_settings, run
+    try:
+        headers = {}
+        for header in args.header:
+            name, colon, value = header.partition(":")
+            if not colon:
+                raise ValueError("Write a header as 'NAME: VALUE'.")
+            headers[name.strip()] = value.strip()
+        request = LoadTestRequest(
+            urls=args.urls, users=[int(n) for n in args.users.split(",")], seconds=args.seconds,
+            max_p95_ms=args.max_p95, max_error_percent=args.max_errors, headers=headers,
+        )
+    except ValidationError as e:
+        print(f"error: {e.errors()[0]['msg']}", file=sys.stderr)
+        return EXIT_USAGE
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        result = run(request, [*LOCAL_HOSTS, *hosts_from_settings(), *args.allow_host],
+                     on_progress=lambda message, *_: print(f"{message}...", file=sys.stderr))
+    except LoadTestError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_SCAN_ERROR
+    if args.format == "json":
+        _write(result.model_dump_json(indent=2), args.output)
+    else:
+        lines = [f"{'users':>6} {'requests':>9} {'per second':>11} {'median':>9} {'95% within':>11} {'errors':>8}"]
+        for s in result.steps:
+            lines.append(f"{s.users:>6} {s.requests:>9,} {s.per_second:>11,.1f} {s.p50_ms:>6,.0f} ms {s.p95_ms:>8,.0f} ms "
+                         f"{s.error_percent:>7g}%{'' if s.within_limits else '  over the limit'}")
+            if len(s.pages) > 1:
+                lines += [f"         {p.p95_ms:>8,.0f} ms  {p.error_percent:g}% errors  {p.url}" for p in s.pages]
+        lines += [f"note: {n}" for n in result.notes]
+        lines.append(f"Limits: 95% within {result.max_p95_ms:,} ms, at most {result.max_error_percent:g}% errors. "
+                     + (f"Met up to {result.users_within_limits} user{'' if result.users_within_limits == 1 else 's'}." if result.users_within_limits else "Not met."))
+        _write("\n".join(lines), args.output)
+    return EXIT_OK if result.passed else EXIT_FINDINGS
 
 
 def _run_scanners() -> int:
@@ -466,6 +544,15 @@ def _run_rules(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from app.services.json_store import StoreError
+    try:
+        return _run(argv)
+    except StoreError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_USAGE
+
+
+def _run(argv: Sequence[str] | None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
@@ -480,6 +567,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_compare(args)
     if args.command == "audit":
         return _run_audit(args)
+    if args.command == "load":
+        return _run_load(args)
     if args.command == "scanners":
         return _run_scanners()
     if args.command == "rules":

@@ -7,7 +7,7 @@ map every scanner's findings to the compliance frameworks in one place.
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from app.core.models import SEVERITY_ORDER, Issue
+from app.core.models import SEVERITY_ORDER, Category, Issue
 
 _HIPAA_RISK = "§164.308(a)(1) — Security Management Process"
 _HIPAA_ACCESS = "§164.312(a)(1) — Access Control"
@@ -34,6 +34,7 @@ class Weakness:
     rules: tuple[str, ...] = ()  # Clarix rules that look for it
     also_cwes: tuple[int, ...] = ()
     merge_as: str = ""  # classes that share this are one problem when on the same line
+    category: Category = Category.SECURITY
 
 
 WEAKNESSES: dict[str, Weakness] = {
@@ -171,6 +172,39 @@ WEAKNESSES: dict[str, Weakness] = {
         16, "Change the configuration so that this check passes.",
         (_HIPAA_RISK, "PCI-DSS Req 2.2 — Secure Configuration", _GDPR, _SOC2_EXTERNAL, _A05, "CIS v8 4.1 (IG1)"),
     ),
+    # Speed and structure. These map to no control.
+    "query-in-loop": Weakness(
+        1050, "Fetch all the rows with one query before the loop, for example by filtering on the list of IDs. "
+              "In Django, use select_related, prefetch_related or in_bulk.", (), category=Category.PERFORMANCE,
+    ),
+    "request-in-loop": Weakness(
+        1050, "Use an endpoint that takes many items at once, or send the requests in parallel with a limit.", (),
+        category=Category.PERFORMANCE,
+    ),
+    "await-in-loop": Weakness(
+        1050, "If the steps do not depend on each other, start them together with Promise.all, "
+              "in groups when there can be many.", (), category=Category.PERFORMANCE,
+    ),
+    "blocking-async": Weakness(
+        1322, "Use the async version of this call, or move it to a thread with asyncio.to_thread.", (),
+        category=Category.PERFORMANCE,
+    ),
+    "repeated-copy": Weakness(
+        407, "Add to one array or object instead of copying it on every step.", (), category=Category.PERFORMANCE,
+    ),
+    "repeated-render": Weakness(
+        407, "Keep the value between renders with useMemo.", (), category=Category.PERFORMANCE,
+    ),
+    "complex-code": Weakness(
+        1121, "Split this function into smaller ones that each do one thing, and cover it with tests first.", (),
+        category=Category.REFACTORING,
+    ),
+    "import-cycle": Weakness(
+        1047, "Move what the files share into a file that imports neither of them.", (), category=Category.REFACTORING,
+    ),
+    "large-file": Weakness(
+        1080, "Split this file by responsibility.", (), category=Category.REFACTORING,
+    ),
 }
 
 TITLES = {
@@ -200,9 +234,18 @@ TITLES = {
     "auth-bypass": "Authentication bypass",
     "vulnerable-dependency": "Vulnerable packages",
     "infrastructure": "Insecure infrastructure settings",
+    "query-in-loop": "Database queries in loops",
+    "request-in-loop": "Web requests in loops",
+    "await-in-loop": "Steps that wait for each other in loops",
+    "blocking-async": "Calls that block an async server",
+    "repeated-copy": "Data copied on every step of a loop",
+    "repeated-render": "React components that render more than needed",
+    "complex-code": "Functions with too many paths",
+    "import-cycle": "Files that import each other in a circle",
+    "large-file": "Very large files",
 }
 
-_BY_CWE = {cwe: name for name, w in WEAKNESSES.items() for cwe in (w.cwe, *w.also_cwes)}
+_BY_CWE = {cwe: name for name, w in WEAKNESSES.items() if w.category == Category.SECURITY for cwe in (w.cwe, *w.also_cwes)}
 _BY_RULE = {rule: name for name, w in WEAKNESSES.items() for rule in w.rules}
 
 

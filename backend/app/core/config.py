@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     # downloads the vulnerability databases and looks them up locally instead.
     osv_offline: bool = False
 
+    # Comma-separated hosts that load tests may be sent to. List only systems that
+    # you own. When unset, people on this machine may test this machine only.
+    load_test_hosts: str | None = None
+    load_test_max_users: int = Field(default=200, ge=1)
+
     # AI review limits. Static rules still run on files beyond these.
     max_files: int = 100
     max_file_size_kb: int = 500

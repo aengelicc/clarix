@@ -1,25 +1,22 @@
-"""Runs open-source scanners and turns their results into Clarix findings.
+"""Runs scanners as separate programs and turns their results into Clarix findings.
 
-Each scanner is a separate program with its own license, chosen so that Clarix
-can be hosted and sold. A scanner that is not installed is reported as missing.
+Except for the code map, which is part of Clarix, they are open-source programs
+with licenses that allow Clarix to be hosted and sold. A scanner that is not installed is reported as missing.
 
 A scanned repository is untrusted. Several of these tools read settings from
 the folder they scan, which could hide findings or, with Checkov, run code. So
 they are given a copy of the repository without links or scanner settings, an
 empty working folder, and an environment without Clarix's keys.
 """
-import contextlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
 import threading
-import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -28,9 +25,13 @@ from typing import Any
 
 import pathspec
 
-from app.core.models import SEVERITY_ORDER, Category, Issue, ScannerRun, Severity
+from app.core.models import SEVERITY_ORDER, Category, CodeMap, Issue, ScannerRun, Severity
 from app.services import weaknesses
+from app.services.codemap import TEST_CODE
 from app.services.file_utils import SKIP_DIRS, load_gitignore_specs
+from app.services.processes import Cancelled, ProcessError, execute, find_program
+
+log = logging.getLogger(__name__)
 
 # Settings that scanners load from the repository they scan.
 _SCANNER_SETTINGS = {
@@ -38,47 +39,16 @@ _SCANNER_SETTINGS = {
     ".njsscan", ".semgrepignore", ".semgrep.yml", "osv-scanner.toml",
 }
 
-_ENVIRONMENT = {
-    "PATH", "HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "APPDATA",
-    "LOCALAPPDATA", "PROGRAMDATA", "PATHEXT", "COMSPEC", "LANG", "LC_ALL", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY",
-}
-
-
-# Comments that make semgrep and njsscan skip a line, which neither can turn off.
+# Comments that make semgrep, njsscan and Oxlint skip code, which they cannot turn off.
 # The other scanners have an option for theirs. Same length, so positions hold.
-_JS_IGNORE = re.compile(rb"(nos)e(m)|(njsscan-ignor)e", re.IGNORECASE)
-
-
-def _find_program(name: str) -> str | None:
-    """Like shutil.which, but never looks in the current folder.
-
-    On Windows shutil.which starts there, and that folder can be the untrusted
-    repository, which could contain its own gitleaks.exe.
-    """
-    endings = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if sys.platform == "win32" else [""]
-    for folder in os.environ.get("PATH", "").split(os.pathsep):
-        if not os.path.isabs(folder):
-            continue
-        for ending in endings:
-            path = os.path.join(folder, name + ending)
-            if os.path.isfile(path) and os.access(path, os.X_OK):
-                return path
-    return None
-
-
-class ScannerError(Exception):
-    """The scanner did not finish. The message is safe to show."""
-
-
-class _Cancelled(Exception):
-    pass
+_JS_IGNORE = re.compile(rb"(nos)e(m)|(njsscan-ignor)e|((?:eslint|oxlint)-disabl)e", re.IGNORECASE)
 
 
 @dataclass
 class Result:
     issues: list[Issue] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)  # files the scanner could not parse
+    code_map: CodeMap | None = None
 
 
 @dataclass(frozen=True)
@@ -93,13 +63,18 @@ class Scanner:
     arguments: Callable[[Path, Path], list[str]]  # (code, report file)
     parse: Callable[[Any, Path], Result]
     ok_codes: tuple[int, ...] = (0, 1)
+    module: str = ""  # Python package that is installed with Clarix
+    script: str = ""  # part of Clarix
+    prints_report: bool = False  # to its output instead of a file
 
     def command(self) -> list[str] | None:
-        path = _find_program(self.id)
+        if self.script:
+            return [sys.executable, "-I", str(Path(__file__).with_name(self.script))]
+        path = find_program(self.id)
         if path:
             return [path]
-        if self.id == "bandit" and importlib.util.find_spec("bandit"):
-            return [sys.executable, "-m", "bandit"]  # installed with Clarix, but not on PATH
+        if self.module and importlib.util.find_spec(self.module):
+            return [sys.executable, "-m", self.module]  # not on PATH
         return None
 
     def install_command(self) -> str:
@@ -111,7 +86,7 @@ def _issue(scanner: str, rule: str, weakness: str | None, severity: Severity, fi
     if not recommendation:
         recommendation = weaknesses.WEAKNESSES[weakness].fix if weakness else "Review this finding."
     return Issue(
-        category=Category.SECURITY, severity=severity, file=file, line=line or None, description=description,
+        category=weaknesses.WEAKNESSES[weakness].category if weakness else Category.SECURITY, severity=severity, file=file, line=line or None, description=description,
         recommendation=recommendation, code_snippet=snippet, source=scanner, rule_id=f"{scanner}:{rule}",
         weakness=weakness, cwe=f"CWE-{cwe}" if cwe else None,
     )
@@ -151,10 +126,10 @@ _NJSSCAN_SEVERITY = {"ERROR": Severity.HIGH, "WARNING": Severity.MEDIUM, "INFO":
 def _parse_njsscan(data: Any, code: Path) -> Result:
     errors = data.get("errors", [])
     if "semgrep not found" in str(errors):
-        raise ScannerError("semgrep, which it needs, is not installed next to it")
+        raise ProcessError("semgrep, which it needs, is not installed next to it")
     unreadable = {e["path"] for e in errors if isinstance(e, dict) and e.get("level") == "warn" and e.get("path")}
     if any(not isinstance(e, dict) or e.get("path") not in unreadable for e in errors):
-        raise ScannerError("it reported an error")
+        raise ProcessError("it reported an error")
     result = Result(unread=[_relative(p, code) for p in sorted(unreadable)])
     for section in ("nodejs", "templates"):
         for rule, found in data.get(section, {}).items():
@@ -286,9 +261,102 @@ def _parse_checkov(data: Any, code: Path) -> Result:
     return result
 
 
+# --- Ruff: slow and complex Python code ------------------------------------------
+
+# Only checks for calls that stop every other request while they run, and for
+# complexity. Ruff's "PERF" checks save microseconds, so they are left out.
+_RUFF_RULES = {
+    "ASYNC210": Severity.MEDIUM, "ASYNC212": Severity.MEDIUM, "ASYNC220": Severity.MEDIUM, "ASYNC221": Severity.MEDIUM,
+    "ASYNC222": Severity.MEDIUM, "ASYNC250": Severity.MEDIUM, "ASYNC251": Severity.MEDIUM,
+    "ASYNC230": Severity.LOW, "ASYNC240": Severity.LOW,  # local files, which are usually quick
+    "C901": Severity.LOW,
+}
+_MAX_COMPLEXITY = 20
+
+
+def _parse_ruff(data: Any, code: Path) -> Result:
+    result = Result()
+    for r in data:
+        file = _relative(r["filename"], code)
+        if r["code"] not in _RUFF_RULES:
+            result.unread += [file] if file not in result.unread else []  # a syntax error
+        elif file.endswith(".py") and not TEST_CODE.search(file):
+            text = r["message"].replace("`", "")
+            if r["code"] == "C901":
+                text = f"This function has too many paths to test or change safely: {text}"
+            result.issues.append(_issue(
+                "ruff", r["code"], "complex-code" if r["code"] == "C901" else "blocking-async", _RUFF_RULES[r["code"]],
+                file, r["location"]["row"], text.rstrip(".") + ".",
+            ))
+    return result
+
+
+# --- Oxlint: slow and complex JavaScript and TypeScript code -----------------------
+
+_OXLINT_RULES = {
+    "eslint(no-await-in-loop)": ("await-in-loop", Severity.LOW, "Each step of this loop waits for the one before."),
+    "oxc(no-accumulating-spread)": ("repeated-copy", Severity.MEDIUM,
+                                    "This copies everything collected so far on every step, which gets slow with many items."),
+    "react(jsx-no-constructed-context-values)": (
+        "repeated-render", Severity.LOW,
+        "This context value is new on every render, so every component that uses it renders again."),
+    "eslint(complexity)": ("complex-code", Severity.LOW, ""),
+}
+_OXLINT_SETTINGS = {
+    "plugins": ["oxc", "react"], "categories": {"correctness": "off"},
+    "rules": {"no-await-in-loop": "warn", "oxc/no-accumulating-spread": "warn",
+              "react/jsx-no-constructed-context-values": "warn", "complexity": ["warn", {"max": _MAX_COMPLEXITY}]},
+}
+
+
+def _oxlint_arguments(code: Path, out: Path) -> list[str]:
+    settings_file = out.with_name("oxlintrc.json")
+    settings_file.write_text(json.dumps(_OXLINT_SETTINGS), encoding="utf-8")
+    return ["-c", str(settings_file), "--disable-nested-config", "--no-ignore", "--format", "json", str(code)]
+
+
+def _parse_oxlint(data: Any, code: Path) -> Result:
+    result = Result()
+    for d in data["diagnostics"]:
+        file = _relative(d["filename"], code)
+        if d.get("code") not in _OXLINT_RULES:
+            result.unread += [file] if file not in result.unread else []  # a syntax error
+        elif not TEST_CODE.search(file):
+            weakness, severity, text = _OXLINT_RULES[d["code"]]
+            text = text or f"This function has too many paths to test or change safely: {d['message'].rstrip('.')}."
+            result.issues.append(_issue(
+                "oxlint", d["code"].split("(")[1].rstrip(")"), weakness, severity, file, d["labels"][0]["span"]["line"], text,
+            ))
+    return result
+
+
+# --- Code map: imports, queries in loops -------------------------------------------
+
+
+def _parse_codemap(data: Any, code: Path) -> Result:
+    result = Result(unread=data["unread"], code_map=CodeMap(**data["map"]))
+    for f in data["findings"]:
+        rule, severity = f["rule"], Severity.LOW
+        if rule == "query-in-loop":
+            severity = Severity.MEDIUM
+            text = f"This queries the database again for every item of the loop on line {f['loop']}."
+        elif rule == "request-in-loop":
+            severity = Severity.MEDIUM
+            text = f"This sends a request for every item of the loop on line {f['loop']}, one after the other."
+        elif rule == "import-cycle":
+            circle = [*f["circle"], f["circle"][0]]
+            text = (f"{len(f['files'])} files depend on each other in a circle, so none of them can be changed or tested "
+                    f"alone. The shortest way round: {circle[0]} imports {', which imports '.join(circle[1:])}.")
+        else:
+            text = f"This file has {f['lines']:,} lines."
+        result.issues.append(_issue("codemap", rule, rule, severity, f["file"], f["line"], text))
+    return result
+
+
 # --- registry ------------------------------------------------------------------
 
-_JS = ("*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs", "*.vue", "*.ejs", "*.hbs", "*.pug", "*.html")
+_JS_CODE = ("*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs", "*.vue")
+_JS = (*_JS_CODE, "*.ejs", "*.hbs", "*.pug", "*.html")
 _JS_SUFFIXES = tuple(pattern[1:] for pattern in _JS)
 _DEPENDENCY_FILES = (
     "requirements*.txt", "Pipfile.lock", "poetry.lock", "pdm.lock", "uv.lock", "pylock.toml", "package-lock.json",
@@ -310,7 +378,7 @@ SCANNERS: tuple[Scanner, ...] = (
          "tls-verification", "weak-crypto", "weak-random", "debug-mode"),
         {"*": "pip install bandit"},
         lambda code, out: ["-r", str(code), "-f", "json", "-o", str(out), "-q", "--ignore-nosec", "-s", _BANDIT_SKIP],
-        _parse_bandit,
+        _parse_bandit, module="bandit",
     ),
     Scanner(
         "njsscan", "njsscan", "LGPL-3.0", "JavaScript and TypeScript code patterns", _JS,
@@ -343,6 +411,27 @@ SCANNERS: tuple[Scanner, ...] = (
         lambda code, out: ["-d", str(code), "-o", "json", "--output-file-path", str(out.parent), "--compact",
                            "--skip-download", "--soft-fail", "--framework", *_IAC_FRAMEWORKS],
         _parse_checkov, ok_codes=(0,),
+    ),
+    Scanner(
+        "ruff", "Ruff", "MIT", "slow and complex Python code", ("*.py",), ("blocking-async", "complex-code"),
+        {"*": "pip install ruff"},
+        lambda code, out: ["check", "--isolated", "--no-cache", "--ignore-noqa", "--no-respect-gitignore", "--exit-zero",
+                           "--select", ",".join(_RUFF_RULES), "--config", f"lint.mccabe.max-complexity={_MAX_COMPLEXITY}",
+                           "--output-format", "json", "--output-file", str(out), str(code)],
+        _parse_ruff, ok_codes=(0,), module="ruff",
+    ),
+    Scanner(
+        "oxlint", "Oxlint", "MIT", "slow and complex JavaScript and TypeScript code", _JS_CODE,
+        ("await-in-loop", "repeated-copy", "repeated-render", "complex-code"),
+        {"*": "npm install -g oxlint"},
+        _oxlint_arguments, _parse_oxlint, prints_report=True,
+    ),
+    Scanner(
+        "codemap", "Code map", "MIT", "dependencies between files, and queries in loops",
+        ("*.py", *_JS_CODE), ("query-in-loop", "request-in-loop", "import-cycle", "large-file"),
+        {"*": "included"},
+        lambda code, out: [str(code), str(out)],
+        _parse_codemap, ok_codes=(0,), script="codemap.py",
     ),
 )
 
@@ -391,7 +480,7 @@ def _copy_code(repo: Path, code: Path, max_file_size_kb: int, exclude: Sequence[
                 if name.lower().endswith(_JS_SUFFIXES):
                     text = target.read_bytes()
                     if _JS_IGNORE.search(text):
-                        target.write_bytes(_JS_IGNORE.sub(rb"\1\g<3>3\2", text))
+                        target.write_bytes(_JS_IGNORE.sub(rb"\1\g<3>\g<4>3\2", text))
             except OSError:
                 continue
             copied.append(relative)
@@ -400,80 +489,40 @@ def _copy_code(repo: Path, code: Path, max_file_size_kb: int, exclude: Sequence[
     return copied
 
 
-def _environment(command: list[str]) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k.upper() in _ENVIRONMENT}
-    # njsscan looks for semgrep on PATH, and pipx or uv put it next to njsscan's real location.
-    env["PATH"] = os.pathsep.join([str(Path(command[0]).resolve().parent), env.get("PATH", "")])
-    return env | {"PYTHONUTF8": "1", "NO_COLOR": "1", "SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0"}
-
-
-def _kill(process: subprocess.Popen) -> None:
-    """Stop the scanner and everything it started."""
-    if sys.platform == "win32":
-        taskkill = os.path.join(os.environ["SYSTEMROOT"], "System32", "taskkill.exe")
-        subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
-    else:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-    process.wait()
-
-
-def _execute(command: list[str], work: Path, timeout: float, cancel: threading.Event | None) -> int:
-    empty = work / "empty"
-    empty.mkdir(exist_ok=True)
-    with open(work / "log.txt", "wb") as log:
-        process = subprocess.Popen(
-            command, cwd=empty, env=_environment(command), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-            start_new_session=True,
-        )
-        deadline = time.monotonic() + timeout
-        try:
-            while True:
-                try:
-                    return process.wait(timeout=0.2)
-                except subprocess.TimeoutExpired:
-                    if cancel and cancel.is_set():
-                        raise _Cancelled from None
-                    if time.monotonic() > deadline:
-                        raise ScannerError(f"stopped after {timeout:.0f} seconds") from None
-        finally:
-            if process.poll() is None:
-                _kill(process)
-
-
 def _version(command: list[str], work: Path, timeout: float, cancel: threading.Event | None) -> str:
     """The version that ran, as evidence for an auditor. Empty when the scanner does not say."""
-    _execute([*command, "--version"], work, min(timeout, 60), cancel)
+    execute([*command, "--version"], work, min(timeout, 60), cancel)
     found = re.search(r"\d+\.\d+(\.\d+)?", (work / "log.txt").read_text(encoding="utf-8", errors="replace"))
     return found[0] if found else ""
 
 
 def _run_one(scanner: Scanner, files: list[str], code: Path, work: Path, timeout: float,
-             cancel: threading.Event | None) -> tuple[ScannerRun, list[Issue]]:
+             cancel: threading.Event | None) -> tuple[ScannerRun, Result]:
     run = ScannerRun(id=scanner.id, name=scanner.name, status="completed")
     if scanner.files and not any(pathspec.PathSpec.from_lines("gitwildmatch", scanner.files).match_files(files)):
         run.status = "not_applicable"
-        return run, []
+        return run, Result()
     command = scanner.command()
     if not command:
         run.status, run.detail = "missing", f"not installed, so {scanner.covers} were not checked with it"
-        return run, []
+        return run, Result()
     work.mkdir()
     report = work / ("results_json.json" if scanner.id == "checkov" else "report.json")
     try:
         run.version = _version(command, work, timeout, cancel)
-        code_returned = _execute([*command, *scanner.arguments(code, report)], work, timeout, cancel)
+        code_returned = execute([*command, *scanner.arguments(code, report)], work, timeout, cancel,
+                                output=report if scanner.prints_report else None)
         if code_returned not in scanner.ok_codes:
-            raise ScannerError(f"exit code {code_returned}")
+            raise ProcessError(f"exit code {code_returned}")
         if code_returned == 128 or not report.exists():
             if scanner.id == "osv-scanner":  # it found no package it knows
-                return run, []
-            raise ScannerError("it wrote no report")
+                return run, Result()
+            raise ProcessError("it wrote no report")
         result = scanner.parse(json.loads(report.read_text(encoding="utf-8") or "null"), code)
-    except _Cancelled:
+    except Cancelled:
         run.status, run.detail = "failed", "cancelled"
-        return run, []
-    except ScannerError as e:
+        return run, Result()
+    except ProcessError as e:
         run.status, run.detail = "failed", str(e)
     except OSError as e:
         run.status, run.detail = "failed", f"it could not be started ({type(e).__name__})"
@@ -485,29 +534,34 @@ def _run_one(scanner: Scanner, files: list[str], code: Path, work: Path, timeout
             run.status = "partial"
             run.detail = f"{len(result.unread)} file{'' if len(result.unread) == 1 else 's'} could not be parsed"
             run.unread_files = result.unread
-        return run, result.issues
-    log = (work / "log.txt").read_text(encoding="utf-8", errors="replace") if (work / "log.txt").exists() else ""
-    print(f"[{scanner.id}] {run.detail}: {log[-2000:]}", flush=True)
-    return run, []
+        return run, result
+    output = (work / "log.txt").read_text(encoding="utf-8", errors="replace") if (work / "log.txt").exists() else ""
+    log.warning("%s: %s: %s", scanner.id, run.detail, output[-2000:])
+    return run, Result()
+
+
+@dataclass
+class ScannerResults:
+    runs: list[ScannerRun] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)
+    files: set[str] = field(default_factory=set)  # that were given to the scanners
+    code_map: CodeMap | None = None
 
 
 def run_scanners(
     repo_path: str, scanners: Sequence[Scanner], *, max_file_size_kb: int, timeout: float,
     exclude: Sequence[str] = (), work_dir: Path | None = None, cancel: threading.Event | None = None,
     on_progress: Callable[[str, int, int], None] | None = None,
-) -> tuple[list[ScannerRun], list[Issue], set[str]]:
-    """Run the scanners side by side. A scanner that fails never fails the scan.
-
-    Also returns the files that were given to them.
-    """
+) -> ScannerResults:
+    """Run the scanners side by side. A scanner that fails never fails the scan."""
     if not scanners:
-        return [], [], set()
+        return ScannerResults()
     with tempfile.TemporaryDirectory(prefix="clarix_scan_", dir=work_dir, ignore_cleanup_errors=True) as temp:
         base = Path(temp).resolve()
         code = base / "code"
         code.mkdir()
         files = _copy_code(Path(repo_path).resolve(), code, max_file_size_kb, exclude)
-        results = {}
+        results: dict[str, tuple[ScannerRun, Result]] = {}
         if on_progress:
             on_progress("Running scanners", 0, len(scanners))
         with ThreadPoolExecutor(max_workers=len(scanners)) as pool:
@@ -516,5 +570,9 @@ def run_scanners(
                 results[futures[future].id] = future.result()
                 if on_progress:
                     on_progress(f"Running scanners: {futures[future].name} is done", done, len(scanners))
-    runs = [results[s.id][0] for s in scanners]
-    return runs, [issue for s in scanners for issue in results[s.id][1]], set(files)
+    return ScannerResults(
+        runs=[results[s.id][0] for s in scanners],
+        issues=[issue for s in scanners for issue in results[s.id][1].issues],
+        files=set(files),
+        code_map=next((r.code_map for _, r in results.values() if r.code_map), None),
+    )

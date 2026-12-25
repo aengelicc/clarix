@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.core.fp_models import FPMark, FPMarkCreate, FPMarkList
 from app.services import fp_store
+from app.services.ingestion import IngestionError, project_key
 
 router = APIRouter()
 
@@ -27,8 +28,9 @@ def add_fp_mark(body: FPMarkCreate):
             rule_id=body.rule_id,
             description_hash=body.description_hash,
             marked_by=body.marked_by,
+            project=project_key(body.project) if body.project else None,
         )
-    except ValueError as e:
+    except (ValueError, IngestionError) as e:
         # Validation: file_path required, exactly one of rule_id / description_hash
         raise HTTPException(status_code=400, detail=str(e)) from e
     return FPMark(**mark)
