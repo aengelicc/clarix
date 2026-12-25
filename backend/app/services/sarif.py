@@ -109,7 +109,8 @@ def _build_rule_entry(
         "defaultConfiguration": {"level": default_level},
     }
     if sample_issue.cwe:
-        props["tags"] = ["security", f"external/cwe/{sample_issue.cwe.lower()}"]
+        kind = sample_issue.category.value if sample_issue.weakness else "security"
+        props["tags"] = [kind, f"external/cwe/{sample_issue.cwe.lower()}"]
     if props:
         entry["properties"] = props
     return entry

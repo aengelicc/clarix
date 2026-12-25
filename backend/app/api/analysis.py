@@ -1,6 +1,6 @@
 """API routes for one-shot analysis and SARIF export. Background scans are in `scans.py`."""
 import json
-import traceback
+import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -12,6 +12,7 @@ from app.services.pipeline import ScanError, run_analysis
 from app.services.sarif import build_sarif
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 def check_source(request: AnalyzeRequest, http_request: Request) -> None:
@@ -21,8 +22,7 @@ def check_source(request: AnalyzeRequest, http_request: Request) -> None:
 
 def _log_internal_error(where: str) -> str:
     """Log the active exception; return a message that reveals nothing."""
-    print(f"[{where}] analysis failed", flush=True)
-    traceback.print_exc()
+    log.exception("Analysis failed in %s", where)
     return "Analysis failed due to an internal error. Check server logs for details."
 
 

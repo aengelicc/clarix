@@ -36,14 +36,14 @@ function Section({ section, items }) {
   );
 }
 
-export default function Changes({ scanId, scans }) {
+export default function Changes({ scanId, scans, framework: initial }) {
   const scan = scans.find((s) => s.id === scanId);
   const at = scans.indexOf(scan);
   // The list is newest first.
   const earlier = scan ? scans.slice(at + 1).filter((s) => s.has_report && s.source === scan.source) : [];
   const [chosen, setChosen] = useState(null);
   const baseline = chosen || earlier[0]?.id || '';
-  const [framework, setFramework] = useState('');
+  const [framework, setFramework] = useState(initial);
   const [comparison, setComparison] = useState(null);
   const [error, setError] = useState(null);
 

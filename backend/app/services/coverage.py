@@ -5,19 +5,17 @@ at. This module turns skipped files, unfinished rules and failed AI calls into
 `ScanCoverage`, and sets each compliance entry's status from it.
 """
 import hashlib
-from collections.abc import Sequence
 
 from app.core.models import (
     ComplianceChecklistItem,
     FileAnalysis,
-    HipaaChecklistItem,
     ScanCoverage,
     UncheckedFile,
 )
 from app.services import rules_store
 from app.services.external_scanners import SCANNERS
 from app.services.file_utils import Discovery
-from app.services.frameworks import FRAMEWORKS
+from app.services.frameworks import CONTROLS, FRAMEWORKS
 from app.services.weaknesses import WEAKNESSES
 
 
@@ -101,29 +99,16 @@ def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discover
     c.complete = not c.notes
 
 
-def _templates() -> dict[str, list[dict]]:
-    from app.services.cis_controls import CIS_CHECKLIST_TEMPLATE
-    from app.services.gdpr import GDPR_CHECKLIST_TEMPLATE
-    from app.services.hipaa import HIPAA_CHECKLIST_TEMPLATE
-    from app.services.owasp_top10 import OWASP_CHECKLIST_TEMPLATE
-    from app.services.pci_dss import PCI_CHECKLIST_TEMPLATE
-    from app.services.soc2 import SOC2_CHECKLIST_TEMPLATE
-    return {
-        "hipaa": HIPAA_CHECKLIST_TEMPLATE, "pci": PCI_CHECKLIST_TEMPLATE, "gdpr": GDPR_CHECKLIST_TEMPLATE,
-        "soc2": SOC2_CHECKLIST_TEMPLATE, "owasp": OWASP_CHECKLIST_TEMPLATE, "cis": CIS_CHECKLIST_TEMPLATE,
-    }
-
-
 def apply_coverage_to_checklists(
     c: ScanCoverage,
-    checklists: dict[str, Sequence[HipaaChecklistItem | ComplianceChecklistItem]],
+    checklists: dict[str, list[ComplianceChecklistItem]],
 ) -> None:
     """Replace "no_findings" where the scan did not look hard enough to say it."""
     rules = rules_store.get_all_rules()
     # The controls that each external scanner used in this scan can show a problem with.
     covered = {s.id: [ref for w in s.weaknesses for ref in WEAKNESSES[w].refs] for s in SCANNERS}
     files_missed = bool(c.files_not_scanned or c.files_partly_scanned)
-    for scanner, template in _templates().items():
+    for scanner, template in CONTROLS.items():
         for item, spec in zip(checklists[scanner], template, strict=True):
             if item.status == "fail":
                 continue

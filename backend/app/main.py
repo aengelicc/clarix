@@ -1,8 +1,10 @@
 """FastAPI application entry point."""
+import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.analysis import router as analysis_router
 from app.api.browse import router as browse_router
@@ -13,6 +15,9 @@ from app.core.auth import require_auth
 from app.core.config import settings
 from app.services import database
 from app.services.external_scanners import select
+from app.services.json_store import StoreError
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 @asynccontextmanager
@@ -45,6 +50,11 @@ app.include_router(scans_router, prefix="/api", tags=["scans"], dependencies=_au
 app.include_router(browse_router, prefix="/api", tags=["browse"], dependencies=_auth_dep)
 app.include_router(rules_router, prefix="/api", tags=["rules"], dependencies=_auth_dep)
 app.include_router(fp_marks_router, prefix="/api", tags=["fp-marks"], dependencies=_auth_dep)
+
+
+@app.exception_handler(StoreError)
+def store_error(_request: Request, error: StoreError) -> JSONResponse:
+    return JSONResponse(status_code=500, content={"detail": str(error)})
 
 
 @app.get("/api/health")

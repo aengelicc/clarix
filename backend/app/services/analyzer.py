@@ -1,6 +1,8 @@
 """Main analysis orchestrator."""
 import hashlib
+import math
 import threading
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -9,6 +11,7 @@ from typing import Any
 
 from app.core.models import (
     Category,
+    CodeMap,
     FileAnalysis,
     Issue,
     LanguageBreakdown,
@@ -18,18 +21,14 @@ from app.core.models import (
     SuppressedFinding,
     UncheckedFile,
 )
-from app.services.cis_controls import build_cis_checklist, scan_cis
 from app.services.coverage import apply_coverage_to_checklists, fingerprint, finish_coverage
 from app.services.external_scanners import Scanner, run_scanners
 from app.services.file_utils import Discovery, count_lines, estimate_tokens, read_file_content
-from app.services.gdpr import build_gdpr_checklist, scan_gdpr
-from app.services.hipaa import build_hipaa_checklist, scan_hipaa
+from app.services.fp_store import find_mark, hash_description
+from app.services.frameworks import CONTROLS, build_checklist
 from app.services.llm import SYNTHESIS_FILE_LIMIT, LLMClient
-from app.services.owasp_top10 import build_owasp_checklist, scan_owasp
-from app.services.pci_dss import build_pci_checklist, scan_pci
-from app.services.scanner_common import track_file_scan
-from app.services.security import check_dependencies, scan_file
-from app.services.soc2 import build_soc2_checklist, scan_soc2
+from app.services.scanner_common import scan_rules, track_file_scan
+from app.services.security import check_dependencies
 from app.services.weaknesses import merge_duplicates
 
 # Leave ~15k for system prompt and 16k for output; rest is code content
@@ -53,6 +52,37 @@ def _usable(result) -> bool:
     return isinstance(result, dict) and not result.get("_failed") and isinstance(result.get("issues"), list)
 
 
+# Where each severity starts on the 0 to 100 scale.
+_RISK_BANDS = {Severity.CRITICAL: 75, Severity.HIGH: 50, Severity.MEDIUM: 25, Severity.LOW: 1}
+
+
+def risk_score(issues: Iterable[Issue]) -> int:
+    """The worst security finding sets the band, and the number like it sets the place within the band.
+
+    So the score drops when the worst findings are fixed, however many there
+    were, and the same findings always give the same score.
+    """
+    count = Counter(i.severity for i in issues if i.category == Category.SECURITY)
+    for severity, start in _RISK_BANDS.items():
+        if count[severity]:
+            # 1 finding is at the start of the band, and about 1,000 reach the end.
+            return start + min(23, round(8 * math.log10(count[severity])))
+    return 0
+
+
+def describe_structure(code_map: CodeMap, issues: Iterable[Issue]) -> str:
+    """The code map in words, so that the AI's architecture review rests on the whole project."""
+    lines = [f"{code_map.files} Python and JavaScript/TypeScript files, {code_map.lines} lines, "
+             f"{code_map.links} imports between them.", "Folders and the folders they import from most:"]
+    for folder in code_map.folders:
+        uses = ", ".join(f"{name} ({n})" for name, n in list(folder.uses.items())[:6])
+        lines.append(f"- {folder.name}: {folder.files} files, {folder.lines} lines; uses {uses or 'none'}")
+    lines.append("Files that most others import: "
+                 + (", ".join(f"{f.file} ({f.used_by})" for f in code_map.most_used) or "none"))
+    lines += [f"- {i.file}: {i.description}" for i in issues if i.weakness in ("import-cycle", "large-file")][:15]
+    return "\n".join(lines)
+
+
 class CodeAnalyzer:
     def __init__(
         self,
@@ -67,7 +97,9 @@ class CodeAnalyzer:
         ai_concurrency: int = 1,
         scanners: Sequence[Scanner] = (),
         scanner_options: dict[str, Any] | None = None,
+        project: str | None = None,  # whose false-positive marks apply, see ingestion.project_key
     ):
+        self.project = project
         self.llm = llm_client
         self.max_file_tokens = max_file_tokens
         self.max_ai_files = max_ai_files
@@ -89,17 +121,6 @@ class CodeAnalyzer:
         if self.cancel_event and self.cancel_event.is_set():
             raise ScanCancelled
 
-    def _run_static_scanners(self, abs_path, rel_path_str: str, language: str, content: str) -> list[Issue]:
-        return (
-            scan_file(abs_path, rel_path_str, language, content)
-            + scan_hipaa(abs_path, rel_path_str, language, content)
-            + scan_pci(abs_path, rel_path_str, language, content)
-            + scan_gdpr(abs_path, rel_path_str, language, content)
-            + scan_soc2(abs_path, rel_path_str, language, content)
-            + scan_owasp(abs_path, rel_path_str, language, content)
-            + scan_cis(abs_path, rel_path_str, language, content)
-        )
-
     def _merge_and_filter(self, found: list[Issue], coverage: ScanCoverage) -> list[Issue]:
         return self._filter_false_positives(merge_duplicates(found), coverage)
 
@@ -112,15 +133,12 @@ class CodeAnalyzer:
         """
         if not issues:
             return issues
-        from app.services import fp_store
-        from app.services.fp_store import hash_description
-
         kept: list[Issue] = []
         for issue in issues:
             if issue.rule_id is not None:
-                marks = [fp_store.find_mark(issue.file, rule_id=r) for r in [issue.rule_id, *issue.also_found_by]]
+                marks = [find_mark(issue.file, rule_id=r, project=self.project) for r in [issue.rule_id, *issue.also_found_by]]
             else:
-                marks = [fp_store.find_mark(issue.file, description_hash=hash_description(issue.description))]
+                marks = [find_mark(issue.file, description_hash=hash_description(issue.description), project=self.project)]
             mark = next((m for m in marks if m), None)
             if not mark:
                 kept.append(issue)
@@ -156,12 +174,14 @@ class CodeAnalyzer:
         coverage = ScanCoverage()
         external: dict[str, list[Issue]] = {}
         given_to_scanners: set[str] = set()
+        code_map: CodeMap | None = None
         if self.scanners:
-            coverage.scanners, found, given_to_scanners = run_scanners(
+            results = run_scanners(
                 repo_path, self.scanners, cancel=self.cancel_event, on_progress=on_progress, **self.scanner_options,
             )
+            coverage.scanners, given_to_scanners, code_map = results.runs, results.files, results.code_map
             self._check_cancel()
-            for issue in found:
+            for issue in results.issues:
                 external.setdefault(issue.file, []).append(issue)
         if not any(s.id == "osv-scanner" and s.status == "completed" for s in coverage.scanners):
             all_issues.extend(check_dependencies(repo_path))
@@ -187,7 +207,7 @@ class CodeAnalyzer:
             coverage.ai.requested = True
             candidates = self._select_for_ai(file_analyses)
             review = self._review_bundle if mode == "bundle" else self._review_per_file
-            synthesis = review(repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress)
+            synthesis = review(repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map)
 
         languages = [
             LanguageBreakdown(language=lang, file_count=s["count"], line_count=s["lines"])
@@ -195,18 +215,10 @@ class CodeAnalyzer:
         ]
         languages.sort(key=lambda x: x.file_count, reverse=True)
 
-        risk_score = self._calculate_risk_score(all_issues, synthesis.get("overall_risk_score"))
-        hipaa_checklist = build_hipaa_checklist(all_issues)
-        pci_checklist = build_pci_checklist(all_issues)
-        gdpr_checklist = build_gdpr_checklist(all_issues)
-        soc2_checklist = build_soc2_checklist(all_issues)
-        owasp_checklist = build_owasp_checklist(all_issues)
-        cis_checklist = build_cis_checklist(all_issues)
+        score = risk_score(all_issues)
+        checklists = {key: build_checklist(key, all_issues) for key in CONTROLS}
         finish_coverage(coverage, file_analyses, discovery)
-        apply_coverage_to_checklists(coverage, {
-            "hipaa": hipaa_checklist, "pci": pci_checklist, "gdpr": gdpr_checklist,
-            "soc2": soc2_checklist, "owasp": owasp_checklist, "cis": cis_checklist,
-        })
+        apply_coverage_to_checklists(coverage, checklists)
 
         proj_issues = list(repo_issues)
         for pi in synthesis.get("project_level_issues") or []:
@@ -245,18 +257,14 @@ class CodeAnalyzer:
             repo_name=repo_name,
             source_type=source_type,
             languages=languages,
-            overall_risk_score=risk_score,
+            overall_risk_score=score,
             overall_assessment=assessment,
             file_analyses=file_analyses,
             project_level_issues=proj_issues,
             security_findings=[i for i in all_issues if i.category == Category.SECURITY],
-            hipaa_checklist=hipaa_checklist,
-            pci_checklist=pci_checklist,
-            gdpr_checklist=gdpr_checklist,
-            soc2_checklist=soc2_checklist,
-            owasp_checklist=owasp_checklist,
-            cis_checklist=cis_checklist,
+            **{f"{key}_checklist": entries for key, entries in checklists.items()},
             coverage=coverage,
+            code_map=code_map,
             metadata={
                 "total_files_analyzed": len([f for f in file_analyses if f.analyzed]),
                 "total_files_skipped": len([f for f in file_analyses if not f.analyzed]),
@@ -264,6 +272,7 @@ class CodeAnalyzer:
                 "llm_provider": self.llm.provider if self.llm else "none",
                 "llm_model": self.llm.model if self.llm else "static-only",
                 "analysis_mode": mode,
+                "frameworks": self.frameworks,
                 # Identifies the exact code that was scanned, also without a commit.
                 "source_sha256": hashlib.sha256("".join(
                     f"{fa.sha256}  {Path(fa.file_path).as_posix()}\n" for fa in file_analyses
@@ -298,7 +307,7 @@ class CodeAnalyzer:
 
             stats["lines"] += count_lines(content)
             with track_file_scan() as status:
-                found = self._run_static_scanners(abs_path, path, language, content)
+                found = scan_rules(path, language, content)
             if status.unfinished_rules:
                 n = len(set(status.unfinished_rules))
                 coverage.files_partly_scanned.append(UncheckedFile(
@@ -397,7 +406,7 @@ class CodeAnalyzer:
             return "failed", describe_ai_error(e)
         return ("reviewed", result) if _usable(result) else ("failed", "AI reply was cut off or unreadable")
 
-    def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
+    def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map):
         """One AI call per file, several at a time. A failed call is recorded and the scan goes on."""
         lock = threading.Lock()
         failures_in_a_row = 0
@@ -439,9 +448,9 @@ class CodeAnalyzer:
                 self._add_llm_issues(fa, [x for x in built if x], all_issues, coverage)
                 fa.summary = str(detail.get("summary") or "")
 
-        return self._synthesize(file_analyses, all_issues, coverage, on_progress, total)
+        return self._synthesize(file_analyses, all_issues, coverage, on_progress, total, code_map)
 
-    def _synthesize(self, file_analyses, all_issues, coverage, on_progress, total) -> dict:
+    def _synthesize(self, file_analyses, all_issues, coverage, on_progress, total, code_map) -> dict:
         assert self.llm is not None
         reviewed = [fa for fa in file_analyses if fa.ai_status == "reviewed"]
         if not reviewed:
@@ -467,7 +476,10 @@ class CodeAnalyzer:
             key=lambda x: (x.severity.value, x.category.value)
         )[:25]
         try:
-            result = self.llm.synthesize_project(file_summaries, representative, frameworks=self.frameworks)
+            structure = {"structure": describe_structure(code_map, all_issues)} if code_map else {}
+            result = self.llm.synthesize_project(
+                file_summaries, representative, frameworks=self.frameworks, **structure,
+            )
         except Exception:
             result = None
         if not isinstance(result, dict) or result.get("_failed"):
@@ -477,7 +489,7 @@ class CodeAnalyzer:
         coverage.ai.architecture_files = min(len(file_summaries), SYNTHESIS_FILE_LIMIT)
         return result
 
-    def _review_bundle(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
+    def _review_bundle(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map):
         """One AI call for as many files as fit in the token budget."""
         assert self.llm is not None
         sent: dict[str, FileAnalysis] = {}
@@ -526,19 +538,3 @@ class CodeAnalyzer:
         coverage.ai.architecture_status = "completed"
         coverage.ai.architecture_files = len(sent)
         return result
-
-    # ------------------------------------------------------------------
-
-    def _calculate_risk_score(self, all_issues: list[Issue], llm_suggested_score=None) -> int:
-        weights = {Severity.CRITICAL: 25, Severity.HIGH: 10, Severity.MEDIUM: 4, Severity.LOW: 1, Severity.INFO: 0}
-        static_score = 0
-        sec_bonus = 0
-        for issue in all_issues:
-            static_score += weights.get(issue.severity, 1)
-            if issue.category == Category.SECURITY and issue.severity in (Severity.CRITICAL, Severity.HIGH):
-                sec_bonus += 5
-        static_component = min(100, static_score + sec_bonus)
-        if isinstance(llm_suggested_score, (int, float)):
-            llm_component = max(0, min(100, int(llm_suggested_score)))
-            return min(100, max(static_component, llm_component))
-        return static_component

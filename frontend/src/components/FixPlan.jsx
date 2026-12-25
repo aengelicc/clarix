@@ -56,8 +56,8 @@ function Task({ task }) {
   );
 }
 
-export default function FixPlan({ scanId, config }) {
-  const [framework, setFramework] = useState('');
+export default function FixPlan({ scanId, config, framework: initial }) {
+  const [framework, setFramework] = useState(initial);
   const [plan, setPlan] = useState(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState(null);

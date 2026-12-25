@@ -45,15 +45,7 @@ jobs:
           # The report lists every file left out here as not scanned.
           clarix scan . \
             --exclude "backend/tests/" \
-            --exclude "backend/scripts/extend_rules.py" \
-            --exclude "backend/app/data/rules.json" \
-            --exclude "backend/app/services/security.py" \
-            --exclude "backend/app/services/hipaa.py" \
-            --exclude "backend/app/services/pci_dss.py" \
-            --exclude "backend/app/services/gdpr.py" \
-            --exclude "backend/app/services/soc2.py" \
-            --exclude "backend/app/services/owasp_top10.py" \
-            --exclude "backend/app/services/cis_controls.py" \
+            --exclude "backend/app/data/" \
             --format sarif \
             --severity-threshold low \
             --output "${{ runner.temp }}/clarix-out/results.sarif"

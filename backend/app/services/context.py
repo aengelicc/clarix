@@ -167,12 +167,15 @@ def extract_js_imports(content: str) -> list[str]:
     return deduped
 
 
+_JS_NAMES = {"javascript", "typescript", "react jsx", "react tsx", "js", "ts", "jsx", "tsx"}
+
+
 def extract_imports(language: str, content: str) -> list[str]:
     """Dispatch by language. Unknown languages return []."""
     lang = (language or "").lower()
     if lang in {"python", "py"}:
         return extract_python_imports(content)
-    if lang in {"javascript", "typescript", "js", "ts", "jsx", "tsx"}:
+    if lang in _JS_NAMES:
         return extract_js_imports(content)
     return []
 
@@ -256,7 +259,7 @@ def resolve_import(
     target = None
     if lang in {"python", "py"}:
         target = _resolve_python_import(repo_path, importing_file, spec)
-    elif lang in {"javascript", "typescript", "js", "ts", "jsx", "tsx"}:
+    elif lang in _JS_NAMES:
         target = _resolve_js_import(repo_path, importing_file, spec)
     if target is None or not target.resolve().is_relative_to(repo_path.resolve()):
         return None

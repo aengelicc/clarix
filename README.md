@@ -41,8 +41,10 @@ Clarix is built for the *right before I push* moment:
 | | |
 |---|---|
 | 🛡️ **146 built-in rules** | Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, CIS v8 — no API key required. |
-| 🔎 **Open-source scanners** | Bandit, njsscan, Gitleaks, OSV-Scanner and Checkov, merged into one report without duplicates and mapped to each framework. |
+| 🔎 **Open-source scanners** | Bandit, njsscan, Gitleaks, OSV-Scanner, Checkov, Ruff and Oxlint, merged into one report without duplicates and mapped to each framework. |
 | 🔁 **Fix loop** | Turn a report into a short fix plan, rescan, see what was really fixed, and download a report for your auditor. |
+| ⚡ **Performance** | Finds code that gets slow with many users or items, and load tests your running app. |
+| 🗺️ **Architecture** | A map of how your folders depend on each other, with import circles, oversized files and complex functions. |
 | 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. |
 | 🌐 **GitHub + local** | Paste a repo URL or browse a local folder. Public or private repos. |
 | ⚙️ **Rules manager** | Enable, disable, edit, add, or bulk-toggle rules from the UI. |
@@ -57,7 +59,7 @@ Clarix is built for the *right before I push* moment:
 
 ### Prerequisites
 - **Python 3.11+**
-- **Node.js 18+**
+- **Node.js 20.19+ or 22.12+**
 
 ### 1. Clone
 ```bash
@@ -82,7 +84,7 @@ OPENAI_API_KEY=sk-...
 GITHUB_PAT=ghp_...              # only for private repos
 ```
 
-Bandit is installed with Clarix. See which of the [other scanners](#-external-scanners) are missing and how to add them:
+Bandit and Ruff are installed with Clarix. See which of the [other scanners](#-external-scanners) are missing and how to add them:
 ```bash
 python -m clarix_cli scanners
 ```
@@ -109,7 +111,7 @@ Open **http://localhost:5173** — the dev server proxies API calls to `:8000` a
 2. *(Optional)* Open **Analysis Settings** to pick an LLM provider, or toggle **Static analysis only** to skip LLM calls entirely.
 3. Click **Start Analysis**.
 
-Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, with tabs for the fix plan, changes since the last scan, each kind of finding, compliance and files. The Compliance tab has separate views for HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, and CIS Controls v8.
+Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, with tabs for the fix plan, changes since the last scan, each kind of finding, architecture, compliance and files. The Compliance tab has separate views for HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, and CIS Controls v8.
 
 ### From report to fixed
 
@@ -119,6 +121,23 @@ Scans run in the background and are listed under the form, so you can close the 
 4. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes. Print it to get a PDF.
 
 A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat. The audit report is evidence of what a scan found. It does not certify compliance.
+
+### False positives
+
+Open a finding, press **Mark as false positive** and say why. The mark covers what that rule reports in that file of this project, so later scans leave it out. Reports still list it with your reason. **Changes and audit** shows all marks and can remove them.
+
+### Performance and architecture
+
+A scan reads the code for things that get slow as an app grows: database queries and web requests in a loop, blocking calls in async Python, copies that grow with every step, and React values that cause extra rendering. It also draws the code map, and reports import circles, files over 1,500 lines and very complex functions. This covers Python, JavaScript and TypeScript, and leaves test code out. These findings do not count as security findings and do not change any compliance result.
+
+Reading code cannot tell how fast an app really is. For that, start your app and run a **load test** on the **Performance** tab:
+
+- Each step keeps more simulated users busy and shows the speed and the errors. You set the limits that count as good enough.
+- It needs [Vegeta](https://github.com/tsenart/vegeta), which the Docker image includes. On macOS, use `brew install vegeta`. Elsewhere, download a [release](https://github.com/tsenart/vegeta/releases).
+- It only sends GET requests, does not follow redirects, and stops when most requests fail. It can still slow down or stop a server, so test systems that you own, and a test copy if you can.
+- It can only test apps on the same machine until you list other hosts in `LOAD_TEST_HOSTS`.
+- In Docker, set `LOAD_TEST_HOSTS=host.docker.internal` and test `http://host.docker.internal:<port>/`. On Linux, your app must also accept connections from outside its own machine, for example by listening on `0.0.0.0`.
+- The latest result is part of the audit report.
 
 ### Resuming a scan
 
@@ -140,6 +159,8 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan |
 | `GET /api/scans/{id}/comparison` | Changes since the scan before, or since `?baseline={id}` |
 | `GET /api/scans/{id}/audit-report` | HTML report; takes `baseline` and `framework` |
+| `GET, POST /api/scans/{id}/false-positives` | Marks for this code; send `file`, `rule_id`, `description` and `reason` to add one |
+| `GET, POST /api/scans/{id}/load-tests` | Load tests; send `urls` and optionally `users`, `seconds`, `max_p95_ms`, `max_error_percent`, `headers` |
 | `POST /api/scans/{id}/cancel` | Stop |
 | `DELETE /api/scans/{id}` | Delete the scan and its report |
 
@@ -162,6 +183,10 @@ clarix scan ./src --format json -o after.json --baseline before.json
 clarix compare before.json after.json                   # exit code 1 when something is new
 clarix audit after.json --baseline before.json --framework hipaa -o audit.html
 
+# Load test your running app; exit code 1 when it is slower than the limits
+clarix load http://localhost:3000/ --users 1,10,50 --max-p95 500 --format json -o load.json
+clarix audit after.json --load-test load.json -o audit.html
+
 # Or without installing
 python -m clarix_cli scan ./src --format text
 
@@ -171,7 +196,7 @@ clarix rules --scanner owasp
 
 | | |
 |---|---|
-| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `scanners`, `rules`, `version` |
+| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `load`, `scanners`, `rules`, `version` |
 | **Output formats** | `text`, `json`, `sarif` |
 | **Exit codes** | `0` clean · `1` findings at/above threshold · `2` usage error · `3` scan error |
 
@@ -243,7 +268,9 @@ All backend config lives in `backend/.env`:
 | `PLAN_TASKS_PER_REQUEST` | `8`                    | Problems sent to the AI in one request for a fix plan |
 | `PLAN_MAX_REQUESTS`  | `5`                        | Most AI requests for one plan; problems beyond that keep the built-in advice |
 | `MAX_CONCURRENT_SCANS` | `2`                      | Scans that run at the same time; others wait |
-| `DATA_DIR`           | `~/.clarix`                | Scans, reports and AI replies. Reports quote source code, so keep it private |
+| `LOAD_TEST_HOSTS`    | —                          | Comma-separated hosts that load tests may go to. When empty, people on this machine can test apps on this machine |
+| `LOAD_TEST_MAX_USERS` | `200`                     | Most simulated users in a load test |
+| `DATA_DIR`           | `~/.clarix`                | Scans, reports, AI replies, rule changes and false-positive marks. Reports quote source code, so keep it private |
 | `LLM_CACHE_ENABLED`  | `true`                     | Save AI replies. When off, resuming a scan pays for every file again |
 | `API_SECRET_TOKEN`   | —                          | Access token; required to accept requests from other machines |
 | `ALLOW_UNAUTHENTICATED` | `false`                 | Accept requests without a token when the port is only reachable from this machine |
@@ -268,6 +295,10 @@ Every report has a **coverage** section that lists files that were not scanned, 
 
 None of these means "compliant". Dependency folders, hidden files and files in `.gitignore` are left out by default and listed in the report.
 
+### Risk score
+
+The worst security finding sets where the score starts: 75 for critical, 50 for high, 25 for medium, 1 for low, and 0 when there are none. More findings at that level raise it, but never into the next range. Performance and architecture findings do not count.
+
 ### Access
 
 Without `API_SECRET_TOKEN`, the API only answers requests from the machine it runs on. To open it to other machines, set `API_SECRET_TOKEN`, serve it over HTTPS, and enter the token under **Analysis Settings → Server Access Token** in the web UI.
@@ -283,6 +314,9 @@ Without `API_SECRET_TOKEN`, the API only answers requests from the machine it ru
 | [Gitleaks](https://github.com/gitleaks/gitleaks) | Secrets | MIT | `brew install gitleaks` | `winget install Gitleaks.Gitleaks` | `brew`, or a [release](https://github.com/gitleaks/gitleaks/releases) |
 | [OSV-Scanner](https://github.com/google/osv-scanner) | Dependencies with known vulnerabilities | Apache-2.0 | `brew install osv-scanner` | `winget install Google.OSVScanner` | `brew`, or a [release](https://github.com/google/osv-scanner/releases) |
 | [Checkov](https://github.com/bridgecrewio/checkov) | Terraform, CloudFormation, Kubernetes, Dockerfiles, CI workflows | Apache-2.0 | `pipx install checkov` | same | same |
+| [Ruff](https://github.com/astral-sh/ruff) | Blocking calls in async Python, complex functions | MIT | included | included | included |
+| [Oxlint](https://github.com/oxc-project/oxc) | Slow patterns and complex functions in JavaScript and TypeScript | MIT | `npm install -g oxlint` | same | same |
+| Code map | Imports between files, queries in loops | part of Clarix | included | included | included |
 
 Clarix runs each one as a separate program and uses whichever it finds on `PATH`. The Docker image has all of them. When one is missing or fails, the scan still finishes, the report says so, and the controls it would have checked are never shown as `no_findings`.
 
@@ -305,7 +339,7 @@ Open **Manage security rules** from the home screen to:
 - ➕ **Add** custom regex rules scoped to a specific scanner and language
 - 🗑️ **Delete** rules you don't need
 
-Rules are persisted in `backend/app/data/rules.json` and survive restarts.
+Your changes and your own rules are saved in `DATA_DIR/rules.json`. The built-in rules in `backend/app/data/rules.json` are never written to, so updates to Clarix keep both.
 
 ---
 
@@ -317,7 +351,7 @@ clarix/
 │   ├── app/
 │   │   ├── api/           # REST endpoints
 │   │   ├── core/          # Pydantic models & config
-│   │   ├── data/          # rules.json (seeded on first run)
+│   │   ├── data/          # built-in rules and compliance controls
 │   │   └── services/      # Ingestion, LLM, scanners, rules store
 │   ├── clarix_cli/        # `clarix scan|rules|version` entrypoint
 │   ├── tests/
@@ -340,8 +374,7 @@ PRs welcome. The codebase is ~85% typed, ruff-enforced, and mypy-checked in CI.
 ```bash
 # Backend dev setup
 cd backend
-pip install -r requirements.txt
-pip install -e ".[dev]"
+pip install -r requirements.txt   # Clarix itself, plus pytest and mypy
 pre-commit install
 pre-commit run --all-files
 pytest -v

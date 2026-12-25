@@ -9,6 +9,10 @@ services:
       ALLOW_UNAUTHENTICATED: "true"
     ports:
       - "127.0.0.1:8000:8000"
+    # Load tests of an app on this machine: set LOAD_TEST_HOSTS=host.docker.internal
+    # in backend/.env, then test http://host.docker.internal:<port>/
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - clarix-data:/data  # scans and reports
     # To scan local folders, add them to `volumes` and list the mount point, for example:

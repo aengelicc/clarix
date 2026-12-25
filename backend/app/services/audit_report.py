@@ -8,9 +8,10 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from html import escape
 
-from app.core.models import SEVERITY_ORDER, Issue, ProjectReport, SuppressedFinding
+from app.core.models import SEVERITY_ORDER, Category, Issue, ProjectReport, SuppressedFinding
 from app.services.compare import ComparedFinding, Comparison, facts, findings
 from app.services.frameworks import FRAMEWORKS, checklist, get_framework
+from app.services.load_test import LoadTestResult
 from app.services.sarif import CLARIX_VERSION
 
 _STATUS = {
@@ -28,7 +29,7 @@ body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1e293b;m
 h1{font-size:26px;margin-bottom:4px}h2{font-size:19px;margin-top:36px;border-bottom:2px solid #cbd5e1;padding-bottom:4px}
 h3{font-size:15px;margin-top:24px}p.note{color:#475569}
 table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-th{background:#f1f5f9}thead{display:table-header-group}tr{break-inside:avoid}
+th{white-space:nowrap}td:first-child{min-width:60px}th{background:#f1f5f9}thead{display:table-header-group}tr{break-inside:avoid}
 td.n{text-align:right;white-space:nowrap}code{font:12px ui-monospace,Consolas,monospace}
 .critical,.high{color:#b91c1c;font-weight:600}.medium{color:#a16207;font-weight:600}.low,.info{color:#1d4ed8}
 .box{border:1px solid #f59e0b;background:#fffbeb;padding:10px 16px;margin:14px 0}
@@ -90,8 +91,41 @@ def _by_severity(issues: Iterable[Issue]) -> list[str]:
     return [str(count[s]) for s in reversed(SEVERITY_ORDER)] + [str(sum(count.values()))]
 
 
-def build_audit_report(report: ProjectReport, comparison: Comparison | None = None,
-                       framework: str | None = None, report_sha256: str = "") -> str:
+def _is_quality(issue: Issue) -> bool:
+    """Speed and structure, which are not security findings and concern no control."""
+    return issue.category in (Category.PERFORMANCE, Category.REFACTORING)
+
+
+def _users(n: int) -> str:
+    return f"{n:,} user{'' if n == 1 else 's'}"
+
+
+def _load_test(test: LoadTestResult) -> str:
+    verdict = (f"All steps were within the limits, up to {_users(test.steps[-1].users)}." if test.passed else
+               f"Within the limits up to {_users(test.users_within_limits)}." if test.users_within_limits else
+               "Not within the limits at any number of users.")
+    rows = [
+        (str(s.users), f"{s.requests:,}", f"{s.per_second:,.1f}", f"{s.p50_ms:,.0f} ms", f"{s.p95_ms:,.0f} ms",
+         f"{s.error_percent:g}%", "Yes" if s.within_limits else "No") for s in test.steps
+    ]
+    return (f"<h3>Load test of {escape(test.started_at[:10])}</h3>"
+            f"<p>{escape(', '.join(test.urls))}, {test.seconds} seconds for each step. Limits: 95% of replies within "
+            f"{test.max_p95_ms:,} ms and at most {test.max_error_percent:g}% errors. {verdict}</p>"
+            + _table(("Users", "Requests", "Per second", "Median", "95% within", "Errors", "Within limits"), rows)
+            + _list(test.notes))
+
+
+def _quality(issues: list[Issue], load_test: LoadTestResult | None) -> str:
+    rows = [
+        (_severity(i), _place(i), escape(i.description))
+        for i in sorted(issues, key=lambda i: (-SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
+    ]
+    return ((_table(("Severity", "Place", "Finding"), rows) if rows else "<p>No findings.</p>")
+            + (_load_test(load_test) if load_test else "<p>No load test was run.</p>"))
+
+
+def build_audit_report(report: ProjectReport, comparison: Comparison | None = None, framework: str | None = None,
+                       report_sha256: str = "", load_test: LoadTestResult | None = None) -> str:
     """`report_sha256` is the hash of the JSON report as saved, so that the two files can be tied together."""
     chosen = get_framework(framework)
     coverage = report.coverage
@@ -100,13 +134,14 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     keys = [framework.lower()] if framework else list(FRAMEWORKS)
 
     def wanted(issue: Issue) -> bool:
-        return not chosen or bool(chosen.refs(issue))
+        return bool(chosen.refs(issue)) if chosen else not _is_quality(issue)
 
     def pick(items: Sequence[ComparedFinding]) -> list[ComparedFinding]:
         return [f for f in items if wanted(f.issue)]
 
     current = [i for i in findings(report) if wanted(i)]
-    other = len(findings(report)) - len(current)
+    quality = [i for i in findings(report) if _is_quality(i)]
+    other = sum(not wanted(i) and not _is_quality(i) for i in findings(report))
     accepted = [s for s in coverage.suppressed if wanted(s.issue)]
     unconfirmed = pick(comparison.unconfirmed) if comparison else []
     scope = chosen.name if chosen else "All frameworks"
@@ -132,7 +167,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
         out.append(f"{len(accepted)} finding{'' if len(accepted) == 1 else 's'} marked as false positives "
                    "are not counted and are listed below. ")
     if other:
-        out.append(f"{other} other finding{'' if other == 1 else 's'} not mapped to this framework are left out. ")
+        out.append(f"{other} other finding{'' if other == 1 else 's'} not mapped to this framework {'is' if other == 1 else 'are'} left out. ")
     out.append("</p>")
     rows = [("Open in this scan", *_by_severity(current))]
     if comparison:
@@ -188,7 +223,8 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     left_out.append(f"{coverage.hidden_files:,} hidden files, {coverage.gitignored_files:,} files in .gitignore and "
                     f"{coverage.unsupported_files:,} files that are not source code.")
     out.append("<p>Left out of Clarix's own rules by design:</p>" + _list(left_out))
-    out.append("<p>The scan did not test the running application, the git history, or how the organization works.</p>")
+    out.append("<p>The scan did not test the security of the running application, the git history, or how the "
+               "organization works.</p>")
 
     # --- controls
     out.append("<h2>4. Controls</h2>")
@@ -216,5 +252,8 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
         out.append("<h2>7. Fixed since the earlier scan</h2><p class='note'>The later scan looked for these again "
                    "and did not find them.</p>")
         out.append(_finding_table(pick(comparison.fixed), keys, with_fix=False))
+    out.append(f"<h2>{8 if comparison else 7}. Speed and structure</h2><p class='note'>These are not security "
+               "findings and are not counted above.</p>")
+    out.append(_quality(quality, load_test))
     out.append("</body></html>")
     return "\n".join(out)

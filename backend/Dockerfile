@@ -31,6 +31,10 @@ RUN pip install --no-cache-dir .
 # environments because their dependencies conflict with each other's.
 FROM ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f AS gitleaks
 FROM ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 AS osv-scanner
+FROM golang:1.25 AS vegeta
+RUN CGO_ENABLED=0 go install github.com/tsenart/vegeta/v12@v12.13.0
+FROM node:24-slim AS oxlint
+RUN npm install --prefix /opt/oxlint --no-audit --no-fund oxlint@1.99.0
 FROM python:3.12-slim AS scanners
 RUN python -m venv /opt/checkov && /opt/checkov/bin/pip install --no-cache-dir checkov==3.4.17 \
  && python -m venv /opt/njsscan && /opt/njsscan/bin/pip install --no-cache-dir njsscan==1.0.2
@@ -40,7 +44,7 @@ FROM python:3.12-slim
 
 # Same system packages as the builder.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git tini \
+ && apt-get install -y --no-install-recommends git tini libstdc++6 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd -r clarix && useradd -r -m -g clarix clarix
 
@@ -51,8 +55,11 @@ COPY --from=deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.
 COPY --from=deps /usr/local/bin /usr/local/bin
 COPY --from=scanners /opt /opt
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
+COPY --from=vegeta /go/bin/vegeta /usr/local/bin/vegeta
+COPY --from=oxlint /opt/oxlint /opt/oxlint
+COPY --from=oxlint /usr/local/bin/node /usr/local/bin/node
 COPY --from=osv-scanner /osv-scanner /usr/local/bin/osv-scanner
-RUN ln -s /opt/checkov/bin/checkov /opt/njsscan/bin/njsscan /usr/local/bin/
+RUN ln -s /opt/checkov/bin/checkov /opt/njsscan/bin/njsscan /opt/oxlint/node_modules/.bin/oxlint /usr/local/bin/
 COPY --from=deps /app/app/ ./app/
 COPY --from=deps /app/clarix_cli/ ./clarix_cli/
 COPY entrypoint.sh /usr/local/bin/clarix-docker

@@ -1,7 +1,7 @@
 """Smoke tests for the CIS Critical Security Controls v8 scanner."""
 import pytest
 
-from app.services.cis_controls import scan_cis
+from app.services.scanner_common import scan_rules
 
 
 @pytest.fixture
@@ -11,7 +11,7 @@ def rel_path(tmp_path):
 
 
 def _scan(content: str, rel: str):
-    return scan_cis(file_path=rel, relative_path=rel, language="Python", content=content)
+    return scan_rules(rel, "Python", content, scanner="cis")
 
 
 def test_weak_hash_fires(rel_path):
@@ -53,7 +53,7 @@ def test_privileged_op_without_audit_multiline(rel_path):
 
 def test_cis_checklist_section_mapping():
     from app.core.models import Category, Issue, Severity
-    from app.services.cis_controls import build_cis_checklist
+    from app.services.frameworks import build_checklist
 
     issue = Issue(
         category=Category.SECURITY,
@@ -65,15 +65,8 @@ def test_cis_checklist_section_mapping():
         compliance_ref="CIS v8 16.10 (IG2)",
         source="cis_scanner",
     )
-    cl = build_cis_checklist([issue])
+    cl = build_checklist("cis", [issue])
     s16 = next((c for c in cl if c.section == "16.x"), None)
     assert s16 is not None
     assert s16.status == "fail"
     assert s16.findings_count == 1
-
-
-def test_cis_pattern_count_matches_module():
-    from app.services import rules_store
-    from app.services.cis_controls import CIS_PATTERNS
-    rules = rules_store.get_active_rules(scanner="cis")
-    assert len(rules) == len(CIS_PATTERNS)

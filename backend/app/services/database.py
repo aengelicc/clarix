@@ -30,6 +30,15 @@ CREATE TABLE IF NOT EXISTS plans (
     plan TEXT NOT NULL,
     PRIMARY KEY (scan_id, framework)
 );
+CREATE TABLE IF NOT EXISTS load_tests (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    request TEXT NOT NULL,
+    error TEXT,
+    result TEXT
+);
 CREATE TABLE IF NOT EXISTS ai_replies (
     key TEXT PRIMARY KEY,
     expires_at REAL NOT NULL,
@@ -85,6 +94,7 @@ def take_ownership() -> None:
     _owner = owner
     with connect() as db:
         db.execute("UPDATE scans SET status = 'interrupted' WHERE status IN ('queued', 'running')")
+        db.execute("UPDATE load_tests SET status = 'interrupted' WHERE status = 'running'")
     shutil.rmtree(clones_dir(), ignore_errors=True)
 
 

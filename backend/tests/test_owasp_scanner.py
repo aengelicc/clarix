@@ -1,11 +1,11 @@
 """Smoke tests for the OWASP Top 10 (2021) scanner.
 
-Each test feeds a small, deliberately vulnerable snippet into scan_owasp and
+Each test feeds a small, deliberately vulnerable snippet into the OWASP rules and
 asserts the expected rule fires with the expected compliance reference.
 """
 import pytest
 
-from app.services.owasp_top10 import scan_owasp
+from app.services.scanner_common import scan_rules
 
 
 @pytest.fixture
@@ -15,7 +15,7 @@ def rel_path(tmp_path):
 
 
 def _scan(content: str, rel: str):
-    return scan_owasp(file_path=rel, relative_path=rel, language="Python", content=content)
+    return scan_rules(rel, "Python", content, scanner="owasp")
 
 
 def test_idor_fires(rel_path):
@@ -63,7 +63,7 @@ def test_ssrf_user_input_in_url(rel_path):
 
 def test_owasp_checklist_includes_a01():
     from app.core.models import Category, Issue, Severity
-    from app.services.owasp_top10 import build_owasp_checklist
+    from app.services.frameworks import build_checklist
 
     issue = Issue(
         category=Category.SECURITY,
@@ -75,7 +75,7 @@ def test_owasp_checklist_includes_a01():
         compliance_ref="A01:2021 — Broken Access Control",
         source="owasp_scanner",
     )
-    cl = build_owasp_checklist([issue])
+    cl = build_checklist("owasp", [issue])
     a01 = next((c for c in cl if c.section == "A01:2021"), None)
     assert a01 is not None
     assert a01.status == "fail"
@@ -87,10 +87,3 @@ def test_comments_are_skipped(rel_path):
     content = "# eval('hello') is just a docstring example\n"  # comment line
     issues = _scan(content, rel)
     assert issues == []
-
-
-def test_owasp_pattern_count_matches_module():
-    from app.services import rules_store
-    from app.services.owasp_top10 import OWASP_PATTERNS
-    rules = rules_store.get_active_rules(scanner="owasp")
-    assert len(rules) == len(OWASP_PATTERNS)

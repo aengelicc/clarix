@@ -135,8 +135,8 @@ function ChecklistPanel({ checklist, framework }) {
   );
 }
 
-export default function ComplianceOverview({ report }) {
-  const [activeFramework, setActiveFramework] = useState('hipaa');
+export default function ComplianceOverview({ report, framework = 'hipaa' }) {
+  const [activeFramework, setActiveFramework] = useState(framework);
 
   const checklistMap = {
     hipaa: report?.hipaa_checklist,

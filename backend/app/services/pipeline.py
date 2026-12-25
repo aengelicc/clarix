@@ -9,7 +9,15 @@ from app.services.database import clones_dir
 from app.services.external_scanners import select
 from app.services.file_utils import discover_files, no_files_message
 from app.services.framework_prompts import get_framework_block
-from app.services.ingestion import IngestionError, RepoIngestor, is_remote, normalize_repo_url, validate_local_path
+from app.services.ingestion import (
+    IngestionError,
+    RepoIngestor,
+    is_remote,
+    normalize_repo_url,
+    project_key,
+    validate_local_path,
+)
+from app.services.json_store import StoreError
 from app.services.llm import LLMClient
 
 
@@ -82,6 +90,7 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
                 "timeout": settings.scanner_timeout_seconds,
                 "work_dir": clones_dir(),
             },
+            project=project_key(request.source),
         )
         report = analyzer.analyze_repo(
             repo_path, discovery.files, repo_name, source_type,
@@ -91,7 +100,7 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
         if ingestor.commit:
             report.metadata["commit"] = ingestor.commit
         return report
-    except IngestionError as e:
+    except (IngestionError, StoreError) as e:
         raise ScanError(str(e)) from e
     finally:
         ingestor.cleanup()

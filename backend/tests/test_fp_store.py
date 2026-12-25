@@ -1,8 +1,8 @@
 """Tests for the false-positive tracking store + analyzer integration.
 
 Covers:
-- fp_store: hash_description, add_mark, is_marked, list_marks,
-  remove_mark, clear, validation (file_path required, exactly one of
+- fp_store: hash_description, add_mark, find_mark, list_marks,
+  remove_mark, validation (file_path required, exactly one of
   rule_id/description_hash), idempotency
 - Analyzer wiring: per-file and bundle modes drop issues that match a
   marked FP (both static rule_id matches and LLM description_hash
@@ -23,11 +23,8 @@ from app.services.analyzer import CodeAnalyzer
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(autouse=True)
-def _reset_marks():
-    fp_store.clear()
-    yield
-    fp_store.clear()
+def _marked(*args, **kwargs) -> bool:
+    return fp_store.find_mark(*args, **kwargs) is not None
 
 
 def test_hash_description_is_stable_and_prefixed():
@@ -87,32 +84,32 @@ def test_add_mark_is_idempotent():
     assert m1["id"] == m2["id"]
     # Reason from the first add is preserved (idempotent update)
     assert m2["reason"] == "first"
-    assert fp_store.size() == 1
+    assert len(fp_store.list_marks()) == 1
 
 
 def test_is_marked_rule_id_match():
     fp_store.add_mark(file_path="a.py", rule_id="r1")
-    assert fp_store.is_marked("a.py", rule_id="r1") is True
-    assert fp_store.is_marked("a.py", rule_id="r2") is False
-    assert fp_store.is_marked("b.py", rule_id="r1") is False
+    assert _marked("a.py", rule_id="r1") is True
+    assert _marked("a.py", rule_id="r2") is False
+    assert _marked("b.py", rule_id="r1") is False
 
 
 def test_is_marked_description_hash_match():
     h = fp_store.hash_description("some text")
     fp_store.add_mark(file_path="a.py", description_hash=h)
-    assert fp_store.is_marked("a.py", description_hash=h) is True
-    assert fp_store.is_marked("a.py", description_hash="sha256:other") is False
+    assert _marked("a.py", description_hash=h) is True
+    assert _marked("a.py", description_hash="sha256:other") is False
 
 
 def test_is_marked_requires_filepath():
-    assert fp_store.is_marked("", rule_id="r1") is False
-    assert fp_store.is_marked(None, rule_id="r1") is False  # type: ignore[arg-type]
+    assert _marked("", rule_id="r1") is False
+    assert _marked(None, rule_id="r1") is False  # type: ignore[arg-type]
 
 
 def test_remove_mark_returns_true_when_removed():
     m = fp_store.add_mark(file_path="a.py", rule_id="r1")
     assert fp_store.remove_mark(m["id"]) is True
-    assert fp_store.size() == 0
+    assert len(fp_store.list_marks()) == 0
 
 
 def test_remove_mark_returns_false_when_missing():
@@ -123,7 +120,7 @@ def test_list_marks_returns_copy():
     fp_store.add_mark(file_path="a.py", rule_id="r1")
     marks = fp_store.list_marks()
     marks.clear()  # mutate the returned list
-    assert fp_store.size() == 1  # store is unaffected
+    assert len(fp_store.list_marks()) == 1  # store is unaffected
 
 
 # ---------------------------------------------------------------------------

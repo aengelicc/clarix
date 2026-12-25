@@ -40,9 +40,9 @@ def fake(_isolated):
 
 
 def _run(root, *names, timeout=60, **kwargs):
-    runs, issues, _ = ext.run_scanners(
+    results = ext.run_scanners(
         str(root), [SCANNERS[n] for n in names], max_file_size_kb=1000, timeout=timeout, **kwargs)
-    return {r.id: r for r in runs}, issues
+    return {r.id: r for r in results.runs}, results.issues
 
 
 def _scan(root, *names):
@@ -205,7 +205,7 @@ def test_njsscan_report(tmp_path):
     [issue] = result.issues
     assert (issue.file, issue.line, issue.weakness, issue.severity, issue.description, result.unread) == (
         "a.js", 5, "sql-injection", Severity.HIGH, "Bad query.", ["b.js"])
-    with pytest.raises(ext.ScannerError):
+    with pytest.raises(ext.ProcessError):
         ext._parse_njsscan({"errors": ["semgrep not found"]}, tmp_path)
 
 
@@ -307,18 +307,17 @@ def test_only_the_same_problem_is_merged():
 
 def test_every_reference_belongs_to_a_checklist_entry(tmp_path):
     (tmp_path / "a.py").write_text("x = 1\n")
-    from app.services.coverage import _templates
-    from app.services.frameworks import FRAMEWORKS
-    items = [(FRAMEWORKS[name].prefix, i["ref_substring"]) for name, template in _templates().items() for i in template]
+    from app.services.frameworks import CONTROLS, FRAMEWORKS
+    items = [(FRAMEWORKS[name].prefix, i["ref_substring"]) for name, template in CONTROLS.items() for i in template]
     for weakness in WEAKNESSES.values():
         for ref in weakness.refs:
             assert any(ref.startswith(prefix) and text in ref for prefix, text in items), ref
 
 
 def test_a_finding_for_one_framework_does_not_count_for_another(tmp_path):
-    from app.services.pci_dss import build_pci_checklist
+    from app.services.frameworks import build_checklist
     issue = _found("hipaa-099", compliance_ref="§164.312(e)(1) — Transmission Security")
-    assert all(item.findings_count == 0 for item in build_pci_checklist([issue]))
+    assert all(item.findings_count == 0 for item in build_checklist("pci", [issue]))
 
 
 # --- choosing scanners ------------------------------------------------------------------
