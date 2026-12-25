@@ -7,6 +7,7 @@ that was given, so an auditor can see what was set aside.
 Marks made before marks knew their project have none, and apply everywhere.
 """
 import hashlib
+import logging
 import os
 import uuid
 from datetime import UTC, datetime
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from app.services.json_store import JsonStore, in_data_dir
+
+log = logging.getLogger(__name__)
 
 
 def _marks_path() -> Path:
@@ -76,6 +79,7 @@ def add_mark(file_path: str, reason: str = "", rule_id: str | None = None, descr
             "marked_by": marked_by,
         }
         _store.write({"marks": [*list_marks(), mark]})
+        log.info("False-positive mark %s added for %r in %r", mark["id"], rule_id or "an AI finding", mark["file_path"])
         return mark
 
 
@@ -87,4 +91,5 @@ def remove_mark(mark_id: str) -> bool:
         if len(kept) == len(marks):
             return False
         _store.write({"marks": kept})
+        log.info("False-positive mark %s removed", mark_id)
         return True

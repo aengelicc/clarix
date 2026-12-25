@@ -5,6 +5,7 @@ an upgrade brings new rules without losing changes. Changes and custom rules
 are kept in the data folder.
 """
 import json
+import logging
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +14,8 @@ import regex
 
 from app.core.models import SecurityRule, SecurityRuleCreate, SecurityRuleUpdate
 from app.services.json_store import JsonStore, in_data_dir
+
+log = logging.getLogger(__name__)
 
 _BUILTIN_FILE = Path(__file__).parent.parent / "data" / "rules.json"
 
@@ -77,6 +80,7 @@ def add_rule(create: SecurityRuleCreate) -> SecurityRule:
     rule = SecurityRule(id=str(uuid.uuid4()), builtin=False, **create.model_dump())
     with _changes.lock:
         _save([*_load(), rule])
+    log.info("Rule %s added", rule.id)
     return rule
 
 
@@ -94,6 +98,7 @@ def update_rule(rule_id: str, update: SecurityRuleUpdate) -> SecurityRule:
         rules = _load()
         updated = _find(rules, rule_id).model_copy(update=update.model_dump(exclude_none=True))
         _save([updated if r.id == rule_id else r for r in rules])
+    log.info("Rule %s changed: %s", rule_id, ", ".join(sorted(update.model_fields_set)))
     return updated
 
 
@@ -103,10 +108,12 @@ def delete_rule(rule_id: str) -> None:
         if _find(rules, rule_id).builtin:
             raise ValueError(f"Built-in rule '{rule_id}' cannot be deleted; use update to disable it.")
         _save([r for r in rules if r.id != rule_id])
+    log.info("Rule %s deleted", rule_id)
 
 
 def bulk_update_enabled(enabled: bool) -> list[SecurityRule]:
     with _changes.lock:
         updated = [r.model_copy(update={"enabled": enabled}) for r in _load()]
         _save(updated)
+    log.info("All rules turned %s", "on" if enabled else "off")
     return updated

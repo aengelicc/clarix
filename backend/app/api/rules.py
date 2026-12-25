@@ -58,3 +58,5 @@ def delete_rule(rule_id: str):
         rules_store.delete_rule(rule_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Rule not found") from None
+    except ValueError as exc:  # a built-in rule
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

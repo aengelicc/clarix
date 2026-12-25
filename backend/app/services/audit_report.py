@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from html import escape
 
-from app.core.models import SEVERITY_ORDER, Category, Issue, ProjectReport, SuppressedFinding
+from app.core.models import SEVERITY_ORDER, Category, Issue, ProjectReport, ScanCoverage, SuppressedFinding
 from app.services.compare import ComparedFinding, Comparison, facts, findings
 from app.services.frameworks import FRAMEWORKS, checklist, get_framework
 from app.services.load_test import LoadTestResult
@@ -96,13 +96,13 @@ def _is_quality(issue: Issue) -> bool:
     return issue.category in (Category.PERFORMANCE, Category.REFACTORING)
 
 
-def _users(n: int) -> str:
-    return f"{n:,} user{'' if n == 1 else 's'}"
+def _count(n: int, noun: str) -> str:
+    return f"{n:,} {noun}{'' if n == 1 else 's'}"
 
 
 def _load_test(test: LoadTestResult) -> str:
-    verdict = (f"All steps were within the limits, up to {_users(test.steps[-1].users)}." if test.passed else
-               f"Within the limits up to {_users(test.users_within_limits)}." if test.users_within_limits else
+    verdict = (f"All steps were within the limits, up to {_count(test.steps[-1].users, 'user')}." if test.passed else
+               f"Within the limits up to {_count(test.users_within_limits, 'user')}." if test.users_within_limits else
                "Not within the limits at any number of users.")
     rows = [
         (str(s.users), f"{s.requests:,}", f"{s.per_second:,.1f}", f"{s.p50_ms:,.0f} ms", f"{s.p95_ms:,.0f} ms",
@@ -122,6 +122,25 @@ def _quality(issues: list[Issue], load_test: LoadTestResult | None) -> str:
     ]
     return ((_table(("Severity", "Place", "Finding"), rows) if rows else "<p>No findings.</p>")
             + (_load_test(load_test) if load_test else "<p>No load test was run.</p>"))
+
+
+def _gaps(coverage: ScanCoverage, comparison: Comparison | None) -> list[str]:
+    out = ["<h2>3. What was not checked</h2>"]
+    out.append(_list(coverage.notes) if coverage.notes else "<p>Every source file was checked with every rule.</p>")
+    if comparison and comparison.notes:
+        out.append("<p>Differences between the two scans:</p>" + _list(comparison.notes))
+    missed = [*coverage.files_not_scanned, *coverage.files_partly_scanned, *coverage.ai.files_failed]
+    if missed:
+        out.append(_table(("File", "Reason"), [(f"<code>{escape(f.path)}</code>", escape(f.reason)) for f in missed]))
+    left_out = []
+    if coverage.excluded_directories:
+        left_out.append(f"Folders: {', '.join(coverage.excluded_directories)}.")
+    left_out.append(f"{coverage.hidden_files:,} hidden files, {coverage.gitignored_files:,} files in .gitignore and "
+                    f"{coverage.unsupported_files:,} files that are not source code.")
+    out.append("<p>Left out of Clarix's own rules by design:</p>" + _list(left_out))
+    out.append("<p>The scan did not test the security of the running application, the git history, or how the "
+               "organization works.</p>")
+    return out
 
 
 def build_audit_report(report: ProjectReport, comparison: Comparison | None = None, framework: str | None = None,
@@ -155,7 +174,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     # --- result
     out.append("<h2>1. Result</h2>")
     open_count = len(current) + len(unconfirmed)
-    out.append(f"<p>The scan reports <strong>{len(current)}</strong> open finding{'' if len(current) == 1 else 's'}"
+    out.append(f"<p>The scan reports <strong>{_count(len(current), 'open finding')}</strong>"
                f"{' for this framework' if chosen else ''}. ")
     if comparison:
         out.append(f"Since the scan of {escape(comparison.earlier.generated_at[:10])}, "
@@ -164,10 +183,10 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
             out.append(f"Another {len(unconfirmed)} could not be confirmed as fixed and count as open, "
                        f"which makes {open_count}. ")
     if accepted:
-        out.append(f"{len(accepted)} finding{'' if len(accepted) == 1 else 's'} marked as false positives "
+        out.append(f"{_count(len(accepted), 'finding')} marked as false positives "
                    "are not counted and are listed below. ")
     if other:
-        out.append(f"{other} other finding{'' if other == 1 else 's'} not mapped to this framework {'is' if other == 1 else 'are'} left out. ")
+        out.append(f"Left out: {_count(other, 'other finding')} not mapped to this framework. ")
     out.append("</p>")
     rows = [("Open in this scan", *_by_severity(current))]
     if comparison:
@@ -209,22 +228,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
              + (f": {escape(s.detail)}" if s.detail else "")) for s in coverage.scanners
         ]))
 
-    # --- gaps
-    out.append("<h2>3. What was not checked</h2>")
-    out.append(_list(coverage.notes) if coverage.notes else "<p>Every source file was checked with every rule.</p>")
-    if comparison and comparison.notes:
-        out.append("<p>Differences between the two scans:</p>" + _list(comparison.notes))
-    missed = [*coverage.files_not_scanned, *coverage.files_partly_scanned, *coverage.ai.files_failed]
-    if missed:
-        out.append(_table(("File", "Reason"), [(f"<code>{escape(f.path)}</code>", escape(f.reason)) for f in missed]))
-    left_out = []
-    if coverage.excluded_directories:
-        left_out.append(f"Folders: {', '.join(coverage.excluded_directories)}.")
-    left_out.append(f"{coverage.hidden_files:,} hidden files, {coverage.gitignored_files:,} files in .gitignore and "
-                    f"{coverage.unsupported_files:,} files that are not source code.")
-    out.append("<p>Left out of Clarix's own rules by design:</p>" + _list(left_out))
-    out.append("<p>The scan did not test the security of the running application, the git history, or how the "
-               "organization works.</p>")
+    out += _gaps(coverage, comparison)
 
     # --- controls
     out.append("<h2>4. Controls</h2>")

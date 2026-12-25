@@ -169,6 +169,7 @@ def delete(scan_id: str) -> None:
             db.execute("DELETE FROM plans WHERE scan_id = ?", (scan_id,))
             db.execute("DELETE FROM load_tests WHERE status != 'running' AND source NOT IN "
                        "(SELECT trim(json_extract(request, '$.source')) FROM scans)")
+    log.info("Scan %s deleted", scan_id)
 
 
 def _summary(row) -> ScanSummary:

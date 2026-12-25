@@ -140,7 +140,7 @@ def test_speed_findings_are_reported_but_are_not_security_findings(tmp_path):
     assert before.overall_risk_score == 0 and before.security_findings == []
     assert before.code_map.files == 1
     page = build_audit_report(before)
-    assert "<strong>0</strong> open findings" in page
+    assert "<strong>0 open findings</strong>" in page
     assert "queries the database again" in page.split("Speed and structure")[1]
 
     _write(tmp_path, {"a.py": SLOW.replace("time.sleep(1)", "pass")})
@@ -374,3 +374,8 @@ def test_react_files_get_the_code_they_import_as_context(tmp_path):
     app.write_text('import { a } from "./util"\n')
     specs = extract_imports("React TSX", app.read_text())
     assert [resolve_import(tmp_path, app, s, "React TSX") for s in specs] == [tmp_path / "util.ts"]
+
+
+def test_built_in_rules_cannot_be_deleted(client):  # noqa: F811
+    reply = client.delete("/api/rules/sec-secret-000")
+    assert reply.status_code == 409 and "cannot be deleted" in reply.json()["detail"]

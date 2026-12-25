@@ -126,3 +126,4 @@ def latest_result(source: str) -> LoadTestResult | None:
 def delete(test_id: str) -> None:
     with database.connect() as db:
         db.execute("DELETE FROM load_tests WHERE id = ? AND status != 'running'", (test_id,))
+    log.info("Load test %s deleted", test_id)
