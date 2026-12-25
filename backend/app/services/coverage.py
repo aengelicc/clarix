@@ -61,10 +61,26 @@ def _notes(c: ScanCoverage) -> list[str]:
             n = c.ai.findings_dropped
             notes.append(f"{_count(n, 'AI finding')} {_was(n)} unusable and left out.")
         if c.ai.architecture_status != "completed":
-            notes.append("The architecture review did not complete.")
-        elif c.ai.architecture_files < c.files_found:
-            notes.append(f"The architecture review covered {c.ai.architecture_files:,} of {c.files_found:,} files.")
+            why = f": {c.ai.architecture_error}" if c.ai.architecture_error else ""
+            notes.append(f"The architecture review did not complete{why}.")
+        elif c.ai.architecture_files < c.ai.files_wanted:
+            notes.append(f"The architecture review covered {c.ai.architecture_files:,} of {c.ai.files_wanted:,} files.")
     return notes
+
+
+def _unread(c: ScanCoverage) -> list[UncheckedFile]:
+    """The files that a scanner could not parse: once each, with what is wrong when a scanner said so."""
+    names: dict[str, list[str]] = {}
+    reasons: dict[str, str] = {}
+    for s in c.scanners:
+        for path in s.unread_files:
+            names.setdefault(path, []).append(s.name)
+            if path in s.unread_reasons:
+                reasons.setdefault(path, s.unread_reasons[path])
+    return [
+        UncheckedFile(path=path, reason=f"not read by {', '.join(by)}{f' ({reasons[path]})' if path in reasons else ''}")
+        for path, by in sorted(names.items())
+    ]
 
 
 def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discovery: Discovery | None) -> None:
@@ -95,6 +111,7 @@ def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discover
         elif fa.ai_status == "not_reviewed":
             c.ai.files_not_reviewed.append(entry)
 
+    c.files_unread = _unread(c)
     c.notes = _notes(c)
     c.complete = not c.notes
 

@@ -11,6 +11,9 @@ export const SEVERITY_COLORS = {
   info: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
+const PAGE = 100;
+const AREAS = { app: 'Application', tests: 'Tests', docs: 'Documentation' };
+
 const CATEGORY_COLORS = {
   bug: 'bg-purple-100 text-purple-700',
   security: 'bg-red-100 text-red-700',
@@ -45,10 +48,13 @@ function ComplianceBadge({ complianceRef }) {
 export default function IssueList({ issues, title, marks, notChecked = false }) {
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState(['critical', 'high', 'medium', 'low']);
+  const [area, setArea] = useState('app');
+  const [shown, setShown] = useState(PAGE);
   const [expandedIssue, setExpandedIssue] = useState(null);
 
+  const inArea = useMemo(() => issues.filter(i => (i.area || 'app') === area), [issues, area]);
   const filtered = useMemo(() => {
-    let result = issues.filter(i => severityFilter.includes(i.severity));
+    let result = inArea.filter(i => severityFilter.includes(i.severity));
     if (search) {
       const q = search.toLowerCase();
       result = result.filter(i => 
@@ -58,7 +64,7 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
       );
     }
     return result.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
-  }, [issues, severityFilter, search]);
+  }, [inArea, severityFilter, search]);
 
   if (!issues.length) {
     return (
@@ -110,14 +116,30 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
             ))}
           </div>
         </div>
-        <p className="text-xs text-slate-500 mt-3">
-          Showing {filtered.length} of {issues.length} issues
-        </p>
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          {Object.entries(AREAS).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={area === id}
+              onClick={() => { setArea(id); setShown(PAGE); setExpandedIssue(null); }}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                area === id ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-white text-slate-600 border-slate-200'
+              }`}
+            >
+              {label} ({issues.filter(i => (i.area || 'app') === id).length.toLocaleString()})
+            </button>
+          ))}
+          <span className="text-xs text-slate-500">
+            {filtered.length.toLocaleString()} match the filters.
+            {area !== 'app' && ' These do not count toward the risk score, compliance or the fix plan.'}
+          </span>
+        </div>
       </div>
 
       {/* Issues */}
       <div className="space-y-3">
-        {filtered.map((issue, idx) => (
+        {filtered.slice(0, shown).map((issue, idx) => (
           <div 
             key={idx} 
             className="card card-hover cursor-pointer"
@@ -181,6 +203,11 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
             )}
           </div>
         ))}
+        {filtered.length > shown && (
+          <button type="button" onClick={() => setShown(shown + PAGE)} className="btn-secondary w-full justify-center text-sm">
+            Show more ({(filtered.length - shown).toLocaleString()} left)
+          </button>
+        )}
       </div>
     </div>
   );

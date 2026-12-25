@@ -2,7 +2,9 @@
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
+
+from app.core.areas import Area, area
 
 
 class Severity(str, Enum):
@@ -42,6 +44,11 @@ class Issue(BaseModel):
     cwe: str | None = None
     also_found_by: list[str] = Field(default_factory=list)  # rules that reported the same problem
     line_hash: str | None = None  # fingerprint of the line's text, to recognise it after it moves
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def area(self) -> Area:
+        return area(self.file)
 
 
 # What a checklist entry can say. None of these means "compliant": a scan can
@@ -83,12 +90,20 @@ class UncheckedFile(BaseModel):
 
 class AICoverage(BaseModel):
     requested: bool = False
+    files_wanted: int = 0  # that this review is about
+    left_out: dict[str, int] = Field(default_factory=dict)  # by design, by kind: tests, docs, data
     files_reviewed: int = 0
     files_failed: list[UncheckedFile] = Field(default_factory=list)
     files_not_reviewed: list[UncheckedFile] = Field(default_factory=list)
     findings_dropped: int = 0  # malformed, or naming a file that was not sent
     architecture_status: Literal["not_run", "completed", "failed"] = "not_run"
+    architecture_error: str = ""
     architecture_files: int = 0
+    # Used by this run. Replies read back from an earlier run are free and not counted.
+    requests: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None  # None when Clarix does not know the price of the model
 
 
 class ScannerRun(BaseModel):
@@ -100,6 +115,7 @@ class ScannerRun(BaseModel):
     findings: int = 0  # before duplicates are merged
     version: str = ""
     unread_files: list[str] = Field(default_factory=list)  # could not be parsed
+    unread_reasons: dict[str, str] = Field(default_factory=dict)  # file to what is wrong with it, when known
 
 
 class SuppressedFinding(BaseModel):
@@ -116,6 +132,7 @@ class ScanCoverage(BaseModel):
     files_scanned: int = 0
     files_not_scanned: list[UncheckedFile] = Field(default_factory=list)
     files_partly_scanned: list[UncheckedFile] = Field(default_factory=list)
+    files_unread: list[UncheckedFile] = Field(default_factory=list)  # by a scanner, mostly for syntax errors
     excluded_directories: list[str] = Field(default_factory=list)
     hidden_files: int = 0
     gitignored_files: int = 0
@@ -227,6 +244,11 @@ class AnalyzeRequest(BaseModel):
     github_pat: str | None = None
     llm_provider: str | None = None  # "openai" or "anthropic"
     api_key: str | None = None       # overrides server-side env var for this request
+    llm_model: str | None = None     # overrides the server's model
+    # Stop sending files to the AI once this scan has cost this much, in US dollars.
+    max_cost_usd: float | None = Field(None, gt=0)
+    # "app" leaves tests, documentation and data files out of the AI review.
+    ai_scope: Literal["app", "all"] = "app"
     # Limits on AI review only. Static rules run on every source file.
     max_files: int | None = Field(None, ge=1)
     max_file_size_kb: int | None = Field(None, ge=1)
@@ -242,6 +264,13 @@ class AnalyzeRequest(BaseModel):
 class ResumeRequest(BaseModel):
     github_pat: str | None = None
     api_key: str | None = None
+
+
+class AIReviewRequest(ResumeRequest):
+    """Review the application code that has no AI review yet."""
+    llm_provider: Literal["anthropic", "openai"]
+    llm_model: str | None = None
+    max_cost_usd: float | None = Field(None, gt=0)
 
 
 class PlanRequest(BaseModel):

@@ -60,6 +60,7 @@ export default function CoverageNotice({ coverage }) {
           </ul>
           <FileList title="Files not scanned" files={coverage.files_not_scanned} />
           <FileList title="Files partly scanned" files={coverage.files_partly_scanned} />
+          <FileList title="Files that a scanner could not parse" files={coverage.files_unread} />
           <FileList title="AI review failed" files={coverage.ai?.files_failed} />
           <FileList title="No AI review" files={coverage.ai?.files_not_reviewed} />
         </div>

@@ -8,7 +8,7 @@ from app.services.file_utils import discover_files
 from app.services.sarif import all_issues, build_sarif
 
 CHECKLISTS = ("hipaa", "pci", "gdpr", "soc2", "owasp", "cis")
-KEY = 'KEY = "AKIAIOSFODNN7EXAMPLE"\n'
+KEY = 'KEY = "AKIATESTTESTTEST1234"\n'
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +25,7 @@ class StubLLM:
         self.synthesis = synthesis or (lambda: {"overall_assessment": "fine", "overall_risk_score": 0})
         self.sent = []
 
-    def analyze_file(self, path, language, content, frameworks=None, context=""):
+    def analyze_file(self, path, language, content, frameworks=None, context="", first_line=1, of_lines=None):
         self.sent.append(path)
         return self.reply(path)
 
@@ -198,7 +198,7 @@ def test_failed_architecture_review_is_reported(tmp_path):
     _write(tmp_path, 1)
     report = _scan(tmp_path, StubLLM(synthesis=lambda: {"_failed": True}), "per_file")
     assert report.overall_risk_score == 0
-    assert "The architecture review did not complete." in report.coverage.notes
+    assert "The architecture review did not complete: AI reply was unreadable." in report.coverage.notes
 
 
 # --- exports -----------------------------------------------------------------

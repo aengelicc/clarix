@@ -1,0 +1,222 @@
+"""What an AI review sends, and what it costs.
+
+Files are reviewed one by one. A long file is sent in parts, and a part is
+sent in halves when the reply about it did not fit.
+"""
+import threading
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from pydantic import BaseModel
+
+from app.core.areas import left_out_of_ai
+from app.core.config import settings
+from app.core.models import SEVERITY_ORDER, Category, FileAnalysis, ProjectReport
+
+# Change this with the review prompt. Saved replies to another prompt are not used.
+PROMPT_VERSION = 2
+
+# US dollars for a million input and output tokens, checked on 2026-12-25 at
+# https://platform.claude.com/docs/en/about-claude/pricing and
+# https://developers.openai.com/api/docs/models/gpt-4o. A dated model ID, such as
+# claude-haiku-4-5-20251001, has the price of the name that it starts with.
+_PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),  # for prompts up to 100,000 tokens
+    "claude-haiku-4-5": (1, 5),
+    "claude-sonnet-5-6": (2, 10),
+    "claude-sonnet-5-5": (2, 10),
+    "claude-sonnet-5": (2, 10),
+    "claude-sonnet-4-6": (3, 15),
+    "claude-opus-5-6": (4, 20),
+    "claude-opus-5-5": (4, 20),
+    "claude-opus-5": (5, 25),
+    "claude-opus-4-8": (5, 25),
+    "claude-opus-4-7": (5, 25),
+    "claude-opus-4-6": (5, 25),
+    "gpt-4o": (2.50, 10),
+}
+_NOT_THESE = ("gpt-4o-",)  # gpt-4o-mini and others with their own prices
+
+# Offered next to the model that the server is set to.
+MODELS = {
+    "anthropic": {"claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-6": "Claude Sonnet 5.6",
+                  "claude-opus-5-6": "Claude Opus 5.6"},
+    "openai": {},
+}
+
+# For estimates. Models from Claude 4.7 on count about 30% more tokens for the
+# same text, and think before they answer, which is billed as output.
+_PROMPT_TOKENS = 1000
+_LINE_NUMBERS_AND_CODE = 1.4  # tokens for each token that estimate_tokens() counts
+_REPLY_TOKENS = 2000
+
+
+class SpendingLimitReached(Exception):
+    """The scan has cost as much as the person allowed."""
+
+
+def _is_new(model: str) -> bool:
+    return model.startswith(("claude-haiku-5", "claude-sonnet-5", "claude-opus-5", "claude-opus-4-7", "claude-opus-4-8"))
+
+
+def price(model: str) -> tuple[float, float] | None:
+    if model.startswith(_NOT_THESE) and not model.startswith("gpt-4o-20"):
+        return None
+    known = [name for name in _PRICES if model == name or model.startswith(f"{name}-20")]
+    return _PRICES[known[0]] if known else None
+
+
+def cost(model: str, input_tokens: float, output_tokens: float) -> float | None:
+    prices = price(model)
+    return (input_tokens * prices[0] + output_tokens * prices[1]) / 1e6 if prices else None
+
+
+class Usage:
+    """What one scan has used so far. Replies read back from disk are free and not counted."""
+
+    def __init__(self, model: str, max_cost_usd: float | None = None):
+        self.model, self.max_cost_usd = model, max_cost_usd
+        self.requests = self.input_tokens = self.output_tokens = 0
+        self._lock = threading.Lock()
+
+    def add(self, input_tokens: int, output_tokens: int) -> None:
+        with self._lock:
+            self.requests += 1
+            self.input_tokens += input_tokens
+            self.output_tokens += output_tokens
+
+    @property
+    def cost_usd(self) -> float | None:
+        return cost(self.model, self.input_tokens, self.output_tokens)
+
+    def check_limit(self) -> None:
+        if self.max_cost_usd is not None and (self.cost_usd or 0) >= self.max_cost_usd:
+            raise SpendingLimitReached
+
+
+def split(content: str, max_tokens: int) -> list[tuple[int, str]]:
+    """Cut a long text into parts of at most `max_tokens`, as (number of the first line, text).
+
+    A part ends before a line that starts a new block (no indentation, after
+    an empty line) if there is one in its last third.
+    """
+    limit = max_tokens * 4  # estimate_tokens() counts four characters as a token
+    if len(content) <= limit:
+        return [(1, content)]
+    lines = content.splitlines(keepends=True)
+    parts, start, size, i = [], 0, 0, 0
+    while i < len(lines):
+        if size + len(lines[i]) > limit and i > start:
+            earliest = start + max(1, (i - start) * 2 // 3)
+            cut = next((n for n in range(i, earliest, -1)
+                        if lines[n][:1].strip() and not lines[n - 1].strip()), i)
+            parts.append((start + 1, "".join(lines[start:cut])))
+            start = i = cut
+            size = 0
+            continue
+        size += len(lines[i])
+        i += 1
+    parts.append((start + 1, "".join(lines[start:])))
+    # A single line can be longer than a part, in minified code. Its start has to do.
+    return [(first, text[:limit]) for first, text in parts]
+
+
+def halves(first_line: int, text: str) -> list[tuple[int, str]]:
+    """Two parts of about the same number of lines, or none when there is one line."""
+    lines = text.splitlines(keepends=True)
+    middle = len(lines) // 2
+    if not middle:
+        return []
+    return [(first_line, "".join(lines[:middle])), (first_line + middle, "".join(lines[middle:]))]
+
+
+def _too_large(fa: FileAnalysis, max_kb: int | None) -> bool:
+    return bool(max_kb and fa.size_bytes > max_kb * 1024)
+
+
+def wanted(files: Iterable[FileAnalysis], everything: bool = False) -> list[FileAnalysis]:
+    """The files that an AI review is about, those with the worst security findings first."""
+    def rank(fa: FileAnalysis) -> int:
+        return -max((SEVERITY_ORDER.index(i.severity.value) for i in fa.issues
+                     if i.category == Category.SECURITY and i.source != "llm"), default=0)
+
+    return sorted((fa for fa in files if fa.analyzed and (everything or not left_out_of_ai(fa.file_path))), key=rank)
+
+
+class AIModel(BaseModel):
+    provider: str
+    model: str
+    label: str
+    price_known: bool = True  # without a price there is no cost estimate and no spending limit
+
+
+def models(provider: str, default: str) -> list[AIModel]:
+    names = {default: default, **MODELS.get(provider, {})}
+    return [AIModel(provider=provider, model=m, label=label, price_known=price(m) is not None) for m, label in names.items()]
+
+
+class AIReviewOption(AIModel):
+    current: bool = False  # the model of this report, whose replies are reused
+    files: int
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None = None  # None when Clarix does not know the price
+
+
+class AIReviewEstimate(BaseModel):
+    """What it takes to review the rest of the application code."""
+    files: int  # of the application, that an AI review can read
+    files_reviewed: int
+    left_out: dict[str, int]  # by kind: tests, docs, data
+    too_large: int = 0
+    options: list[AIReviewOption]
+
+
+def estimate(report: ProjectReport, provider: str, default_model: str) -> AIReviewEstimate:
+    everything = [fa for fa in report.file_analyses if fa.analyzed]
+    app = wanted(everything)
+    readable = [fa for fa in app if not _too_large(fa, settings.max_file_size_kb)]
+    ai = report.coverage.ai if report.coverage else None
+    fresh = datetime.now(UTC) - timedelta(seconds=settings.llm_cache_ttl_seconds) < _date(report.generated_at)
+    reusable = (settings.llm_cache_enabled and fresh and report.metadata.get("ai_prompt") == PROMPT_VERSION)
+
+    options = []
+    for choice in models(provider, default_model):
+        model = choice.model
+        current = reusable and report.metadata.get("llm_model") == model
+        rest = [fa for fa in readable if not (current and fa.ai_status == "reviewed")]
+        requests = sum(-(-fa.token_count // settings.max_file_tokens) for fa in rest)
+        factor = 1.3 if _is_new(model) else 1
+        reply = _REPLY_TOKENS * (1.5 if _is_new(model) else 1)
+        if ai and ai.requests >= 10 and report.metadata.get("llm_model") == model:
+            reply = ai.output_tokens / ai.requests  # measured
+        sent = factor * (sum(fa.token_count for fa in rest) * _LINE_NUMBERS_AND_CODE + requests * _PROMPT_TOKENS)
+        options.append(AIReviewOption(
+            **choice.model_dump(), current=current, files=len(rest), requests=requests,
+            input_tokens=round(sent), output_tokens=round(requests * reply), cost_usd=cost(model, sent, requests * reply),
+        ))
+    return AIReviewEstimate(
+        files=len(readable), files_reviewed=sum(fa.ai_status == "reviewed" for fa in readable),
+        left_out=count_left_out(everything), too_large=len(app) - len(readable), options=options,
+    )
+
+
+def _date(text: str) -> datetime:
+    try:
+        found = datetime.fromisoformat(text)
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+    return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
+def count_left_out(files: Iterable[FileAnalysis]) -> dict[str, int]:
+    kinds = [left_out_of_ai(fa.file_path) for fa in files]
+    return {kind: kinds.count(kind) for kind in ("tests", "docs", "data") if kind in kinds}
+
+
+def merge(replies: list[dict[str, Any]]) -> dict[str, Any]:
+    """One result from the replies about the parts of a file."""
+    summaries = [str(r.get("summary") or "").strip() for r in replies]
+    return {"issues": [i for r in replies for i in r["issues"]], "summary": " ".join(s for s in summaries if s)}

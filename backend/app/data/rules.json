@@ -2,7 +2,7 @@
   {
     "id": "sec-secret-000",
     "name": "AWS Access Key",
-    "pattern": "AKIA[0-9A-Z]{16}",
+    "pattern": "\\bAKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}\\b",
     "severity": "critical",
     "description": "Potential secret detected: AWS Access Key. This may be a hardcoded credential.",
     "recommendation": "Move secrets to environment variables or a secure vault. Never commit credentials to version control.",
@@ -16,7 +16,7 @@
   {
     "id": "sec-secret-001",
     "name": "AWS Secret Key",
-    "pattern": "['\"][0-9a-zA-Z/+]{40}['\"]",
+    "pattern": "['\"](?=[^'\"]*[a-z])(?=[^'\"]*[A-Z])(?=[^'\"]*\\d)[0-9a-zA-Z/+]{40}['\"]",
     "severity": "critical",
     "description": "Potential secret detected: AWS Secret Key. This may be a hardcoded credential.",
     "recommendation": "Move secrets to environment variables or a secure vault. Never commit credentials to version control.",
@@ -422,7 +422,7 @@
   {
     "id": "hipaa-000",
     "name": "Unencrypted HTTP Endpoint",
-    "pattern": "[\"\\']http://(?!localhost|127\\.0\\.0\\.1|::1)[^\"\\']{4,}[\"\\']",
+    "pattern": "[\"\\']http://(?!(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[?::1\\]?|host\\.docker\\.internal|(?:[\\w-]+\\.)*example\\.(?:com|org|net))[:/\"']|www\\.w3\\.org/|schemas\\.|purl\\.org/|ns\\.adobe\\.com/|xmlns\\.com/|www\\.sitemaps\\.org/schemas|search\\.yahoo\\.com/mrss|www\\.itunes\\.com/dtds)[^\"\\']{4,}[\"\\']",
     "severity": "high",
     "description": "Unencrypted HTTP Endpoint — §164.312(e)(1) — Transmission Security.",
     "recommendation": "Replace http:// with https:// for all external endpoints. ePHI in transit must be encrypted.",
@@ -478,7 +478,7 @@
   {
     "id": "hipaa-004",
     "name": "Potential PHI in Logs",
-    "pattern": "(?i)(log|print|logger|logging)\\s*[\\.\\(].*?(patient|ssn|date_of_birth|dob|diagnosis|mrn|medical_record|phi|pii|insurance_id)",
+    "pattern": "(?i)\\b(log|print|logger|logging)\\s*[\\.\\(].*?\\b(patient\\w*|ssn|date_of_birth|dob|diagnosis|mrn|medical_record\\w*|phi|pii|insurance_id)\\b",
     "severity": "medium",
     "description": "Potential PHI in Logs — §164.312(b) — Audit Controls.",
     "recommendation": "Do not log raw patient data. Log event types and record IDs only; mask or omit PHI fields entirely.",
@@ -744,7 +744,7 @@
   {
     "id": "pci-006",
     "name": "Card Data in Application Logs",
-    "pattern": "(?i)(log|print|logger|logging)\\s*[\\.\\(].*(?:card_?number|pan|account_?number|credit_?card)",
+    "pattern": "(?i)\\b(log|print|logger|logging)\\s*[\\.\\(].*\\b(?:card_?number|pan|account_?number|credit_?card)\\b",
     "severity": "high",
     "description": "Card Data in Application Logs — PCI-DSS Req 10.2 — Audit Logging.",
     "recommendation": "PAN and card data must never appear in logs. Log only masked values (last 4 digits) for audit purposes.",

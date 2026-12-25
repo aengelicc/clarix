@@ -139,6 +139,13 @@ Reading code cannot tell how fast an app really is. For that, start your app and
 - In Docker, set `LOAD_TEST_HOSTS=host.docker.internal` and test `http://host.docker.internal:<port>/`. On Linux, your app must also accept connections from outside its own machine, for example by listening on `0.0.0.0`.
 - The latest result is part of the audit report.
 
+### AI review of a large project
+
+- The AI reads application code only, files with the worst security findings first. Tests, documentation and JSON or XML files are left to the rules and scanners, unless you turn them on in **Analysis Settings**.
+- A scan sends at most **Max Files** files. The report then shows how many application files are left and what each model would cost for them. **Review the rest** continues with the model and the spending limit you choose. The costs are estimates.
+- With a spending limit, the scan stops asking the AI once it has cost that much. Requests that are already running still finish, so it can end slightly above the limit.
+- Long files are sent in parts. When a reply is too long, Clarix asks again about each half. A file counts as reviewed only when all of it was.
+
 ### Resuming a scan
 
 A scan that was cancelled, failed, or stopped with the server shows a **Resume** button, and so does a finished scan with failed AI reviews. Resuming reads the code again and repeats the static rules, but only sends the AI files that have no saved reply or have changed. Replies are kept for a week.
@@ -154,6 +161,8 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `GET /api/scans/{id}` | Status and progress |
 | `GET /api/scans/{id}/report` | Latest report |
 | `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none |
+| `GET /api/scans/{id}/ai-review` | How many application files the AI has read, and what the rest would cost with each model |
+| `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `max_cost_usd` and `api_key` |
 | `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |
 | `POST /api/scans/{id}/plan` | Write the steps with AI; send `framework`, `llm_provider` and `api_key` |
 | `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan |
@@ -260,6 +269,8 @@ All backend config lives in `backend/.env`:
 | `GITHUB_PAT`         | —                          | Personal access token for private repos  |
 | `MAX_FILES`          | `100`                      | Most files sent for AI review            |
 | `MAX_FILE_SIZE_KB`   | `500`                      | Largest file sent for AI review          |
+| `MAX_FILE_TOKENS`    | `8000`                     | Longer files are sent to the AI in parts of this size |
+| `AI_REPLY_TOKENS`    | `16000`                    | Longest AI reply, from 1000 to 21000     |
 | `MAX_STATIC_FILE_SIZE_KB` | `5120`                | Largest file the static rules scan       |
 | `SCANNERS`           | `all`                      | External scanners to run: `all`, `none`, or a list such as `bandit,gitleaks` |
 | `SCANNER_TIMEOUT_SECONDS` | `900`                 | Longest that one external scanner may run |
@@ -284,7 +295,7 @@ Run a single server process for each `DATA_DIR`. A second one, including `uvicor
 
 ### What a report covers
 
-Every report has a **coverage** section that lists files that were not scanned, rules that were off or timed out, and files where AI review failed. A compliance entry shows one of:
+Every report has a **coverage** section that lists files that were not scanned, rules that were off or timed out, and files where AI review failed. It also names the files that a scanner could not parse. A compliance entry shows one of:
 
 | Status | Meaning |
 |---|---|
@@ -298,6 +309,8 @@ None of these means "compliant". Dependency folders, hidden files and files in `
 ### Risk score
 
 The worst security finding sets where the score starts: 75 for critical, 50 for high, 25 for medium, 1 for low, and 0 when there are none. More findings at that level raise it, but never into the next range. Performance and architecture findings do not count.
+
+Only the application counts. Findings in tests (such as `tests/` or `*.test.js`) and in documentation (`docs/`, `*.md`, `*.rst`) are listed separately. They do not change the score, the compliance results or the fix plan. Check possible secrets there anyway, because a real one is exposed wherever it is.
 
 ### Access
 

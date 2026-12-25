@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 from app.core.config import settings
 from app.core.models import AnalyzeRequest, ProjectReport
+from app.services.ai_review import price
 from app.services.analyzer import CodeAnalyzer
 from app.services.database import clones_dir
 from app.services.external_scanners import select
@@ -29,20 +30,26 @@ def scan_mode(request: AnalyzeRequest) -> str:
     return "static" if request.static_only else request.analysis_mode
 
 
-def build_llm(provider: str | None, api_key: str | None) -> LLMClient:
+def server_model(provider: str) -> str:
+    return settings.anthropic_model if provider == "anthropic" else settings.openai_model
+
+
+def build_llm(provider: str | None, api_key: str | None, model: str | None = None,
+              max_cost_usd: float | None = None) -> LLMClient:
     provider = (provider or settings.llm_provider).lower()
-    if provider == "anthropic":
-        server_key, model = settings.anthropic_api_key, settings.anthropic_model
-    else:
-        server_key, model = settings.openai_api_key, settings.openai_model
-    api_key = api_key or server_key
+    model = model or server_model(provider)
+    if max_cost_usd is not None and price(model) is None:
+        raise ScanError(f"Clarix does not know the price of {model}, so it cannot keep to a spending limit.")
+    api_key = api_key or (settings.anthropic_api_key if provider == "anthropic" else settings.openai_api_key)
     if not api_key:
         raise ScanError("This needs an AI key. Add one in Analysis Settings on the start page. Static scans work without it.")
-    return LLMClient(provider=provider, api_key=api_key, model=model)
+    return LLMClient(provider=provider, api_key=api_key, model=model, max_cost_usd=max_cost_usd)
 
 
 def _llm_for_scan(request: AnalyzeRequest) -> LLMClient | None:
-    return None if scan_mode(request) == "static" else build_llm(request.llm_provider, request.api_key)
+    if scan_mode(request) == "static":
+        return None
+    return build_llm(request.llm_provider, request.api_key, request.llm_model, request.max_cost_usd)
 
 
 def check_request(request: AnalyzeRequest) -> None:
@@ -90,6 +97,7 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
                 "timeout": settings.scanner_timeout_seconds,
                 "work_dir": clones_dir(),
             },
+            ai_scope=request.ai_scope,
             project=project_key(request.source),
         )
         report = analyzer.analyze_repo(

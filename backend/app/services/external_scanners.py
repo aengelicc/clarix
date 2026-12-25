@@ -48,6 +48,7 @@ _JS_IGNORE = re.compile(rb"(nos)e(m)|(njsscan-ignor)e|((?:eslint|oxlint)-disabl)
 class Result:
     issues: list[Issue] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)  # files the scanner could not parse
+    unread_reasons: dict[str, str] = field(default_factory=dict)
     code_map: CodeMap | None = None
 
 
@@ -278,8 +279,10 @@ def _parse_ruff(data: Any, code: Path) -> Result:
     result = Result()
     for r in data:
         file = _relative(r["filename"], code)
-        if r["code"] not in _RUFF_RULES:
-            result.unread += [file] if file not in result.unread else []  # a syntax error
+        if r["code"] not in _RUFF_RULES:  # a syntax error
+            if file not in result.unread:
+                result.unread.append(file)
+                result.unread_reasons[file] = f"line {r['location']['row']}: {r['message']}"
         elif file.endswith(".py") and not TEST_CODE.search(file):
             text = r["message"].replace("`", "")
             if r["code"] == "C901":
@@ -334,7 +337,7 @@ def _parse_oxlint(data: Any, code: Path) -> Result:
 
 
 def _parse_codemap(data: Any, code: Path) -> Result:
-    result = Result(unread=data["unread"], code_map=CodeMap(**data["map"]))
+    result = Result(unread=data["unread"], unread_reasons=data["reasons"], code_map=CodeMap(**data["map"]))
     for f in data["findings"]:
         rule, severity = f["rule"], Severity.LOW
         if rule == "query-in-loop":
@@ -533,7 +536,7 @@ def _run_one(scanner: Scanner, files: list[str], code: Path, work: Path, timeout
         if result.unread:
             run.status = "partial"
             run.detail = f"{len(result.unread)} file{'' if len(result.unread) == 1 else 's'} could not be parsed"
-            run.unread_files = result.unread
+            run.unread_files, run.unread_reasons = result.unread, result.unread_reasons
         return run, result
     output = (work / "log.txt").read_text(encoding="utf-8", errors="replace") if (work / "log.txt").exists() else ""
     log.warning("%s: %s: %s", scanner.id, run.detail, output[-2000:])

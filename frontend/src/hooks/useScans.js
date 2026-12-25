@@ -79,6 +79,14 @@ export function useScans() {
     setReport(null);
   }), [run, refresh]);
 
+  // Has the AI read the files it has not read yet, in the same scan. Its new report opens by itself.
+  const continueAI = useCallback((id, options) => run(async () => {
+    await request(`/scans/${id}/ai-review`, { method: 'POST', body: JSON.stringify(options) });
+    await refresh();
+    setWatchedId(id);
+    setReport(null);
+  }), [run, refresh]);
+
   const cancel = useCallback((id) => run(async () => {
     await request(`/scans/${id}/cancel`, { method: 'POST' });
     await refresh();
@@ -91,5 +99,5 @@ export function useScans() {
 
   const closeReport = useCallback(() => setReport(null), []);
 
-  return { scans, starting, report, error, refresh, start, resume, rescan, cancel, remove, open, closeReport };
+  return { scans, starting, report, error, refresh, start, resume, rescan, continueAI, cancel, remove, open, closeReport };
 }

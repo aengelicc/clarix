@@ -91,6 +91,10 @@ def _by_severity(issues: Iterable[Issue]) -> list[str]:
     return [str(count[s]) for s in reversed(SEVERITY_ORDER)] + [str(sum(count.values()))]
 
 
+# Findings in tests and documentation that the report lists, possible secrets first.
+_MAX_ELSEWHERE = 200
+
+
 def _is_quality(issue: Issue) -> bool:
     """Speed and structure, which are not security findings and concern no control."""
     return issue.category in (Category.PERFORMANCE, Category.REFACTORING)
@@ -129,9 +133,14 @@ def _gaps(coverage: ScanCoverage, comparison: Comparison | None) -> list[str]:
     out.append(_list(coverage.notes) if coverage.notes else "<p>Every source file was checked with every rule.</p>")
     if comparison and comparison.notes:
         out.append("<p>Differences between the two scans:</p>" + _list(comparison.notes))
-    missed = [*coverage.files_not_scanned, *coverage.files_partly_scanned, *coverage.ai.files_failed]
+    missed = [*coverage.files_not_scanned, *coverage.files_partly_scanned, *coverage.files_unread, *coverage.ai.files_failed]
     if missed:
         out.append(_table(("File", "Reason"), [(f"<code>{escape(f.path)}</code>", escape(f.reason)) for f in missed]))
+    if coverage.ai.left_out:
+        names = {"tests": "test", "docs": "documentation", "data": "JSON and XML"}
+        kinds = [f"{n:,} {names[kind]} files" for kind, n in coverage.ai.left_out.items()]
+        out.append(f"<p>The AI review was about the application code. It left out {', '.join(kinds)}, which the rules and "
+                   "scanners did check.</p>")
     left_out = []
     if coverage.excluded_directories:
         left_out.append(f"Folders: {', '.join(coverage.excluded_directories)}.")
@@ -155,10 +164,14 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     def wanted(issue: Issue) -> bool:
         return bool(chosen.refs(issue)) if chosen else not _is_quality(issue)
 
-    def pick(items: Sequence[ComparedFinding]) -> list[ComparedFinding]:
-        return [f for f in items if wanted(f.issue)]
+    def in_app(issue: Issue) -> bool:
+        return issue.area == "app"
 
-    current = [i for i in findings(report) if wanted(i)]
+    def pick(items: Sequence[ComparedFinding]) -> list[ComparedFinding]:
+        return [f for f in items if wanted(f.issue) and in_app(f.issue)]
+
+    current = [i for i in findings(report) if wanted(i) and in_app(i)]
+    elsewhere = [i for i in findings(report) if wanted(i) and not in_app(i)]
     quality = [i for i in findings(report) if _is_quality(i)]
     other = sum(not wanted(i) and not _is_quality(i) for i in findings(report))
     accepted = [s for s in coverage.suppressed if wanted(s.issue)]
@@ -187,6 +200,8 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
                    "are not counted and are listed below. ")
     if other:
         out.append(f"Left out: {_count(other, 'other finding')} not mapped to this framework. ")
+    if elsewhere:
+        out.append(f"Tests and documentation hold {_count(len(elsewhere), 'more finding')}, which are not counted as open. ")
     out.append("</p>")
     rows = [("Open in this scan", *_by_severity(current))]
     if comparison:
@@ -195,6 +210,8 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
             ("New since the earlier scan (part of open)", *_by_severity(f.issue for f in pick(comparison.new))),
             ("Fixed since the earlier scan", *_by_severity(f.issue for f in pick(comparison.fixed))),
         ]
+    if elsewhere:
+        rows.append(("In tests and documentation (not counted)", *_by_severity(elsewhere)))
     out.append(_table(("", *(s.capitalize() for s in reversed(SEVERITY_ORDER)), "Total"), rows))
     out.append("<div class='box'><strong>What this report can show.</strong> An automated scan can find problems. It "
                "cannot prove that there are none, or that a control is met. \"No findings\" means that every mapped "
@@ -250,6 +267,14 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     else:
         current.sort(key=lambda i: (-SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
         out.append(_finding_table([ComparedFinding(issue=i) for i in current], keys, with_fix=True))
+    if elsewhere:
+        out.append("<h3>In tests and documentation, not counted as open</h3><p class='note'>This code does not run in the "
+                   "application. A real password or key in it is still exposed, so check those.</p>")
+        elsewhere.sort(key=lambda i: (i.weakness != "secret", -SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
+        shown = [ComparedFinding(issue=i) for i in elsewhere[:_MAX_ELSEWHERE]]
+        out.append(_finding_table(shown, keys, with_fix=False))
+        if len(elsewhere) > _MAX_ELSEWHERE:
+            out.append(f"<p>{len(elsewhere) - _MAX_ELSEWHERE:,} more are in the JSON report.</p>")
     out.append("<h2>6. Marked as false positives</h2>")
     out.append(_accepted_table(accepted) if accepted else "<p>None.</p>")
     if comparison:

@@ -1,5 +1,6 @@
 """API routes for background scans, their fix plans, comparisons and audit reports."""
 import hashlib
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
@@ -7,17 +8,19 @@ from app.api.analysis import check_source
 from app.core.auth import is_local_request
 from app.core.config import settings
 from app.core.fp_models import FindingMark, FPMark
-from app.core.models import AnalyzeRequest, PlanRequest, ProjectReport, ResumeRequest, ScanSummary
+from app.core.models import AIReviewRequest, AnalyzeRequest, PlanRequest, ProjectReport, ResumeRequest, ScanSummary
 from app.services import fp_store, load_jobs, scans
+from app.services.ai_review import AIModel, AIReviewEstimate, estimate, models
 from app.services.audit_report import build_audit_report
 from app.services.compare import Comparison, compare, findings, load_report
 from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
 from app.services.ingestion import project_key
 from app.services.load_test import LOCAL_HOSTS, LoadTestError, LoadTestRequest, check_hosts, hosts_from_settings
-from app.services.pipeline import ScanError, build_llm, check_request
+from app.services.pipeline import ScanError, build_llm, check_request, server_model
 
 router = APIRouter()
 
+_NO_LIMIT = 1_000_000  # files
 _BUSY = "This scan is still running. Cancel it first."
 
 
@@ -76,7 +79,10 @@ def resume_scan(scan_id: str, keys: ResumeRequest, http_request: Request):
     request = scans.get_request(scan_id)
     if not request:
         raise HTTPException(status_code=404, detail="Scan not found.")
-    request = request.model_copy(update=keys.model_dump())
+    return _resume(scan_id, request.model_copy(update=keys.model_dump()), http_request)
+
+
+def _resume(scan_id: str, request: AnalyzeRequest, http_request: Request) -> ScanSummary:
     _check(request, http_request)
     try:
         scans.resume(scan_id, request)
@@ -92,6 +98,30 @@ def rescan(scan_id: str, keys: ResumeRequest, http_request: Request):
     if not request:
         raise HTTPException(status_code=404, detail="Scan not found.")
     return start_scan(request.model_copy(update=keys.model_dump()), http_request)
+
+
+@router.get("/ai-models", response_model=list[AIModel])
+def list_ai_models(provider: Literal["anthropic", "openai"]):
+    """The models to choose from, starting with the server's own."""
+    return models(provider, server_model(provider))
+
+
+@router.get("/scans/{scan_id}/ai-review", response_model=AIReviewEstimate)
+def estimate_ai_review(scan_id: str, provider: Literal["anthropic", "openai"] | None = None):
+    """What it takes to have an AI review the application code that it has not reviewed yet. Costs nothing."""
+    name = provider or ("anthropic" if settings.llm_provider.lower() == "anthropic" else "openai")
+    return estimate(_report(scan_id), name, server_model(name))
+
+
+@router.post("/scans/{scan_id}/ai-review", response_model=ScanSummary, status_code=202)
+def continue_ai_review(scan_id: str, body: AIReviewRequest, http_request: Request):
+    """Run a scan again with an AI review of all application code, reusing the AI replies it already has."""
+    request = scans.get_request(scan_id)
+    if not request:
+        raise HTTPException(status_code=404, detail="Scan not found.")
+    return _resume(scan_id, request.model_copy(update={
+        **body.model_dump(), "analysis_mode": "per_file", "static_only": False, "max_files": _NO_LIMIT, "ai_scope": "app",
+    }), http_request)
 
 
 def _report(scan_id: str) -> ProjectReport:

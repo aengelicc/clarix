@@ -125,6 +125,7 @@ export default function FixPlan({ scanId, config, framework: initial }) {
           <p className="text-sm text-slate-600">
             {plan.findings} findings in {plan.tasks.length} tasks, worst first.
             {plan.findings_outside_framework > 0 && ` ${plan.findings_outside_framework} other findings are not mapped to this framework.`}
+            {plan.findings_elsewhere > 0 && ` ${plan.findings_elsewhere} findings in tests and documentation are left out.`}
           </p>
         )}
         {plan && planned === 0 && plan.tasks.length > 0 && (

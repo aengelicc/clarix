@@ -65,7 +65,7 @@ export default function RiskScore({ score }) {
           {icon}
           <span className={`font-semibold ${color}`}>{label}</span>
         </div>
-        <p className="text-sm text-slate-600">Overall project risk assessment</p>
+        <p className="text-sm text-slate-600">From the worst security findings in the application</p>
       </div>
     </div>
   );
