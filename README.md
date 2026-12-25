@@ -13,7 +13,7 @@
 [![Release v1.0.0](https://img.shields.io/github/v/release/aengelicc/clarix?include_prereleases)](https://github.com/aengelicc/clarix/releases)
 [![CI](https://github.com/aengelicc/clarix/actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Node 18+](https://img.shields.io/badge/node-18+-43853d.svg)](https://nodejs.org)
+[![Node 20.19+ or 22.12+](https://img.shields.io/badge/node-20.19+%20%7C%2022.12+-43853d.svg)](https://nodejs.org)
 [![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://pre-commit.com)
 
