@@ -15,7 +15,7 @@ def _scan(content: str, rel: str, lang: str = "Python"):
 
 
 def test_aws_access_key_still_fires(rel_path):
-    content = "AKIAIOSFODNN7EXAMPLE\n"
+    content = "AKIATESTTESTTEST1234\n"
     issues = _scan(content, rel_path)
     assert any("AWS Access Key" in i.description for i in issues)
 

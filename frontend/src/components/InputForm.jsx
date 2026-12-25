@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Search, Folder, Loader2, Settings2, KeyRound, FolderOpen } from 'lucide-react';
-import { apiFetch, getAccessToken, setAccessToken } from '../lib/api';
+import { apiFetch, getAccessToken, requestJson, setAccessToken } from '../lib/api';
 
 export default function InputForm({ config, setConfig, onAnalyze, onTokenChange, loading }) {
   const [sourceType, setSourceType] = useState('github');
@@ -8,6 +8,16 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
   const [showSettings, setShowSettings] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [accessToken, setToken] = useState(getAccessToken);
+
+  const [models, setModels] = useState([]);
+
+  useEffect(() => {
+    if (!showSettings) return undefined;
+    let current = true;
+    requestJson(`/ai-models?provider=${config.llm_provider}`).then((m) => current && setModels(m)).catch(() => {});
+    return () => { current = false; };
+  }, [showSettings, config.llm_provider]);
+  const model = models.find((m) => m.model === config.llm_model) || models[0];
 
   const handleBrowse = async () => {
     setBrowsing(true);
@@ -30,6 +40,8 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
       ...config,
       max_files: config.max_files || null,
       max_file_size_kb: config.max_file_size_kb || null,
+      llm_model: config.llm_model || null,
+      max_cost_usd: Number(config.max_cost_usd) || null,
     });
   };
 
@@ -173,7 +185,7 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
                       <button
                         key={p}
                         type="button"
-                        onClick={() => setConfig({ ...config, llm_provider: p, api_key: '' })}
+                        onClick={() => setConfig({ ...config, llm_provider: p, api_key: '', llm_model: '', max_cost_usd: '' })}
                         className={`px-3 py-1 rounded text-xs font-medium transition-all ${
                           config.llm_provider === p
                             ? 'bg-white text-blue-600 shadow-sm'
@@ -223,6 +235,7 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
               <span className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">AI Review Limits</span>
               <p className="text-xs text-slate-500 mb-3">
                 Static rules always run on every source file. These limits only control what is sent to the AI.
+                The report then shows what reviewing the rest would cost.
               </p>
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -245,7 +258,40 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
                     min={1}
                   />
                 </div>
+                <div>
+                  <label htmlFor="ai-model" className="block text-xs font-medium text-slate-700 mb-1">Model</label>
+                  <select
+                    id="ai-model"
+                    value={model?.model || ''}
+                    onChange={(e) => setConfig({ ...config, llm_model: e.target.value, max_cost_usd: '' })}
+                    className="input-field"
+                  >
+                    {models.map((m) => <option key={m.model} value={m.model}>{m.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="max-cost" className="block text-xs font-medium text-slate-700 mb-1">Stop at (US dollars, optional)</label>
+                  <input
+                    id="max-cost"
+                    type="number"
+                    value={config.max_cost_usd}
+                    onChange={(e) => setConfig({ ...config, max_cost_usd: e.target.value })}
+                    disabled={!model?.price_known}
+                    className="input-field"
+                    min={0.01}
+                    step={0.01}
+                  />
+                </div>
               </div>
+              <label className="flex items-start gap-2 mt-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.ai_scope === 'all'}
+                  onChange={(e) => setConfig({ ...config, ai_scope: e.target.checked ? 'all' : 'app' })}
+                  className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span className="text-xs text-slate-700">Also send tests, documentation and JSON or XML files to the AI</span>
+              </label>
             </div>
 
             {/* Server access token */}

@@ -30,10 +30,13 @@ class AppErrorBoundary extends Component {
 }
 
 function App() {
-  const { scans, starting, report, error, refresh, start, resume, rescan, cancel, remove, open, closeReport } = useScans();
+  const { scans, starting, report, error, refresh, start, resume, rescan, continueAI, cancel, remove, open, closeReport } = useScans();
   const [config, setConfig] = useState({
     max_files: 100,
     max_file_size_kb: 500,
+    llm_model: '',
+    max_cost_usd: '',
+    ai_scope: 'app',
     llm_provider: 'anthropic',
     api_key: '',
     github_pat: '',
@@ -108,6 +111,9 @@ function App() {
               scans={scans}
               config={config}
               error={error}
+              onContinueAI={openScan && ((options) => continueAI(openScan.id, {
+                ...options, api_key: config.api_key || null, github_pat: config.github_pat || null,
+              }))}
               onRescan={openScan && (() => rescan(openScan.id, keysFor(openScan)))}
               onReset={closeReport}
             />

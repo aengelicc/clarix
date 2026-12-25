@@ -314,7 +314,7 @@ def test_analyze_file_appends_context_to_user_prompt():
     )
     user_msg = captured["messages"][0]["content"]
     # Main content + context block both present
-    assert "```\nx = 1\n```" in user_msg
+    assert "```\n1|x = 1\n```" in user_msg
     assert "Imported Context" in user_msg
     assert "def auth" in user_msg
     # Context comes after the main file

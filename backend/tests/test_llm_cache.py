@@ -167,8 +167,8 @@ def _build_client_with_stub_provider(reply: str = REPLY):
 def test_call_llm_caches_response_on_second_call():
     client, messages = _build_client_with_stub_provider()
 
-    r1 = client._call_llm("sys", "user-1", 4096)
-    r2 = client._call_llm("sys", "user-1", 4096)  # same args → cache hit
+    r1 = client._call_llm("sys", "user-1")
+    r2 = client._call_llm("sys", "user-1")  # same args → cache hit
 
     assert r1 == REPLY
     assert r2 == REPLY
@@ -179,8 +179,8 @@ def test_call_llm_caches_response_on_second_call():
 def test_call_llm_different_content_misses_cache():
     client, messages = _build_client_with_stub_provider()
 
-    client._call_llm("sys", "user-A", 4096)
-    client._call_llm("sys", "user-B", 4096)  # different content → real call
+    client._call_llm("sys", "user-A")
+    client._call_llm("sys", "user-B")  # different content → real call
 
     assert messages.call_count == 2
 
@@ -189,9 +189,9 @@ def test_call_llm_disabled_cache_invokes_provider_every_time(monkeypatch):
     monkeypatch.setattr(config.settings, "llm_cache_enabled", False)
     client, messages = _build_client_with_stub_provider()
 
-    client._call_llm("sys", "user-1", 4096)
-    client._call_llm("sys", "user-1", 4096)
-    client._call_llm("sys", "user-1", 4096)
+    client._call_llm("sys", "user-1")
+    client._call_llm("sys", "user-1")
+    client._call_llm("sys", "user-1")
 
     # Cache disabled → 3 real calls.
     assert messages.call_count == 3

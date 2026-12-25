@@ -151,6 +151,8 @@ def get_request(scan_id: str) -> AnalyzeRequest | None:
 
 def resume(scan_id: str, request: AnalyzeRequest) -> None:
     _launch(scan_id, request)
+    with database.connect() as db:
+        db.execute("UPDATE scans SET request = ? WHERE id = ?", (request.model_dump_json(exclude=_SECRETS), scan_id))
 
 
 def cancel(scan_id: str) -> None:

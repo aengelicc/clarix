@@ -52,7 +52,9 @@ class Settings(BaseSettings):
     # AI review limits. Static rules still run on files beyond these.
     max_files: int = 100
     max_file_size_kb: int = 500
-    max_file_tokens: int = 8000
+    max_file_tokens: int = 8000  # longer files are sent in parts of this size
+    # The longest reply to accept. You pay for the length that is used, not for this limit.
+    ai_reply_tokens: int = Field(default=16000, ge=1000, le=21000)
 
     # A fix plan asks the AI about this many problems per request, worst first.
     # Problems beyond the last request keep Clarix's built-in advice.

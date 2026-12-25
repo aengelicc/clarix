@@ -66,6 +66,7 @@ class FixPlan(BaseModel):
     framework: str | None = None
     findings: int
     findings_outside_framework: int = 0
+    findings_elsewhere: int = 0  # in tests and documentation
     summary: str = ""
     tasks: list[FixTask]
     ai: PlanAI = Field(default_factory=PlanAI)
@@ -106,7 +107,8 @@ def _title(issues: list[Issue]) -> str:
 def build_plan(report: ProjectReport, framework: str | None = None) -> FixPlan:
     """Group the findings into tasks with Clarix's built-in advice. Needs no AI."""
     chosen = get_framework(framework)
-    every = findings(report)
+    reported = findings(report)
+    every = [i for i in reported if i.area == "app"]
     wanted = [i for i in every if chosen.refs(i)] if chosen else every
     groups: dict[tuple, list[Issue]] = defaultdict(list)
     for issue in wanted:
@@ -132,7 +134,8 @@ def build_plan(report: ProjectReport, framework: str | None = None) -> FixPlan:
         created_at=datetime.now(UTC).isoformat(timespec="seconds"), report_generated_at=report.generated_at,
         repo_name=report.repo_name, commit=report.metadata.get("commit"),
         framework=framework.lower() if framework else None,
-        findings=len(wanted), findings_outside_framework=len(every) - len(wanted), tasks=tasks,
+        findings=len(wanted), findings_outside_framework=len(every) - len(wanted),
+        findings_elsewhere=len(reported) - len(every), tasks=tasks,
     )
     batches = _batches(plan, report)
     plan.ai = PlanAI(
@@ -253,6 +256,8 @@ def plan_markdown(plan: FixPlan) -> str:
     if plan.findings_outside_framework:
         lines += [f"{plan.findings_outside_framework} other findings are not mapped to this framework "
                   "and are left out.", ""]
+    if plan.findings_elsewhere:
+        lines += [f"{plan.findings_elsewhere} other findings are in tests and documentation and are left out.", ""]
     if plan.summary:
         lines += [plan.summary, ""]
     lines += [

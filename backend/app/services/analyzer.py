@@ -1,6 +1,7 @@
 """Main analysis orchestrator."""
 import hashlib
 import math
+import re
 import threading
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.models import (
+    SEVERITY_ORDER,
     Category,
     CodeMap,
     FileAnalysis,
@@ -21,12 +23,13 @@ from app.core.models import (
     SuppressedFinding,
     UncheckedFile,
 )
+from app.services import ai_review
 from app.services.coverage import apply_coverage_to_checklists, fingerprint, finish_coverage
 from app.services.external_scanners import Scanner, run_scanners
 from app.services.file_utils import Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.fp_store import find_mark, hash_description
 from app.services.frameworks import CONTROLS, build_checklist
-from app.services.llm import SYNTHESIS_FILE_LIMIT, LLMClient
+from app.services.llm import SYNTHESIS_FILE_LIMIT, AIReplyError, LLMClient, ReplyCutOff
 from app.services.scanner_common import scan_rules, track_file_scan
 from app.services.security import check_dependencies
 from app.services.weaknesses import merge_duplicates
@@ -36,6 +39,10 @@ _BUNDLE_TOKEN_BUDGET = 150_000
 
 # Stop AI review after this many failed calls in a row (bad key, provider down).
 _MAX_CONSECUTIVE_AI_FAILURES = 5
+_REQUEST_FAILED = "AI request failed"
+
+# How often to cut a part of a file in half when the reply about it is too long.
+_MAX_HALVINGS = 3
 
 
 class ScanCancelled(Exception):
@@ -44,8 +51,18 @@ class ScanCancelled(Exception):
 
 def describe_ai_error(error: Exception) -> str:
     """Name the failure without its message, which can contain the API key."""
+    if isinstance(error, AIReplyError):
+        return str(error)
+    if isinstance(error, ai_review.SpendingLimitReached):
+        return "The spending limit was reached"
     status = getattr(error, "status_code", None)
-    return f"AI request failed ({type(error).__name__}{f', HTTP {status}' if status else ''})"
+    return f"{_REQUEST_FAILED} ({type(error).__name__}{f', HTTP {status}' if status else ''})"
+
+
+def _line_number(value: Any) -> int | None:
+    """The first line of what the AI gave as a place, such as 12, "12" or "12-14"."""
+    found = re.match(r"\s*(\d+)", str(value))
+    return int(found[1]) if found else None
 
 
 def _usable(result) -> bool:
@@ -97,8 +114,10 @@ class CodeAnalyzer:
         ai_concurrency: int = 1,
         scanners: Sequence[Scanner] = (),
         scanner_options: dict[str, Any] | None = None,
+        ai_scope: str = "app",  # or "all", to send tests, documentation and data files too
         project: str | None = None,  # whose false-positive marks apply, see ingestion.project_key
     ):
+        self.ai_scope = ai_scope
         self.project = project
         self.llm = llm_client
         self.max_file_tokens = max_file_tokens
@@ -205,7 +224,7 @@ class CodeAnalyzer:
         synthesis: dict = {}
         if mode != "static":
             coverage.ai.requested = True
-            candidates = self._select_for_ai(file_analyses)
+            candidates = self._select_for_ai(file_analyses, coverage, whole_files=mode == "bundle")
             review = self._review_bundle if mode == "bundle" else self._review_per_file
             synthesis = review(repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map)
 
@@ -215,8 +234,15 @@ class CodeAnalyzer:
         ]
         languages.sort(key=lambda x: x.file_count, reverse=True)
 
-        score = risk_score(all_issues)
-        checklists = {key: build_checklist(key, all_issues) for key in CONTROLS}
+        if self.llm and mode != "static":
+            usage = getattr(self.llm, "usage", None)
+            if usage:
+                coverage.ai.requests, coverage.ai.cost_usd = usage.requests, usage.cost_usd
+                coverage.ai.input_tokens, coverage.ai.output_tokens = usage.input_tokens, usage.output_tokens
+        # Tests and documentation often hold insecure code on purpose.
+        app_issues = [i for i in all_issues if i.area == "app"]
+        score = risk_score(app_issues)
+        checklists = {key: build_checklist(key, app_issues) for key in CONTROLS}
         finish_coverage(coverage, file_analyses, discovery)
         apply_coverage_to_checklists(coverage, checklists)
 
@@ -238,18 +264,20 @@ class CodeAnalyzer:
 
         assessment = synthesis.get("overall_assessment") or ""
         if not assessment:
-            n = len(all_issues)
-            c = len([i for i in all_issues if i.severity == Severity.CRITICAL])
-            h = len([i for i in all_issues if i.severity == Severity.HIGH])
+            n = len(app_issues)
+            c = len([i for i in app_issues if i.severity == Severity.CRITICAL])
+            h = len([i for i in app_issues if i.severity == Severity.HIGH])
             sev_parts = []
             if c:
                 sev_parts.append(f"{c} critical")
             if h:
                 sev_parts.append(f"{h} high severity")
             label = "Static analysis" if mode == "static" else "Analysis"
-            assessment = f"{label} found {n} issue{'s' if n != 1 else ''}"
+            assessment = f"{label} found {n} issue{'s' if n != 1 else ''} in the application"
             if sev_parts:
                 assessment += f", including {' and '.join(sev_parts)}"
+            if elsewhere := len(all_issues) - n:
+                assessment += f". Another {elsewhere} are in tests and documentation, and do not count toward the score"
             if mode == "static":
                 assessment += ". No LLM-based code review was performed; results come from static rules and scanners only."
 
@@ -272,6 +300,7 @@ class CodeAnalyzer:
                 "llm_provider": self.llm.provider if self.llm else "none",
                 "llm_model": self.llm.model if self.llm else "static-only",
                 "analysis_mode": mode,
+                "ai_prompt": ai_review.PROMPT_VERSION if mode == "per_file" else None,
                 "frameworks": self.frameworks,
                 # Identifies the exact code that was scanned, also without a commit.
                 "source_sha256": hashlib.sha256("".join(
@@ -343,23 +372,27 @@ class CodeAnalyzer:
         fa.ai_status = "not_reviewed"
         fa.skip_reason = f"No AI review: {reason}"
 
-    def _select_for_ai(self, file_analyses: list[FileAnalysis]) -> list[FileAnalysis]:
-        """Pick the files to send, those with static findings first."""
-        candidates = []
+    def _select_for_ai(self, file_analyses: list[FileAnalysis], coverage: ScanCoverage, whole_files: bool) -> list[FileAnalysis]:
+        """Pick the files to send. In a bundle, a file has to fit as a whole."""
         for fa in file_analyses:
             if not fa.analyzed:
                 fa.ai_status = "not_reviewed"
-            elif fa.token_count > self.max_file_tokens:
-                self._skip_ai(fa, f"file too large ({fa.token_count} estimated tokens > {self.max_file_tokens} limit)")
+        chosen = ai_review.wanted(file_analyses, self.ai_scope == "all")
+        coverage.ai.files_wanted = len(chosen)
+        if self.ai_scope != "all":
+            coverage.ai.left_out = ai_review.count_left_out(fa for fa in file_analyses if fa.analyzed)
+        candidates = []
+        for fa in chosen:
+            if whole_files and fa.token_count > self.max_file_tokens:
+                self._skip_ai(fa, f"file too large for a bundle ({fa.token_count:,} estimated tokens > {self.max_file_tokens:,} limit)")
             elif self.max_ai_file_size_kb and fa.size_bytes > self.max_ai_file_size_kb * 1024:
                 self._skip_ai(fa, f"file too large (over {self.max_ai_file_size_kb} KB)")
             else:
                 candidates.append(fa)
-        candidates.sort(key=lambda fa: not fa.issues)
         if self.max_ai_files is not None:
             for fa in candidates[self.max_ai_files:]:
                 self._skip_ai(fa, f"over the {self.max_ai_files}-file AI limit")
-            candidates = candidates[: self.max_ai_files]
+            candidates = candidates[:self.max_ai_files]
         return candidates
 
     def _build_llm_issue(self, issue_data, path: str, coverage: ScanCoverage) -> Issue | None:
@@ -368,7 +401,7 @@ class CodeAnalyzer:
                 category=Category(issue_data.get("category", "bug")),
                 severity=Severity(issue_data.get("severity", "medium")),
                 file=path,
-                line=issue_data.get("line"),
+                line=_line_number(issue_data.get("line")),
                 description=issue_data.get("description", ""),
                 recommendation=issue_data.get("recommendation", ""),
                 source="llm"
@@ -384,47 +417,91 @@ class CodeAnalyzer:
         all_issues.extend(kept)
         return len(kept)
 
-    def _ask_ai(self, repo_path_obj, fa: FileAnalysis) -> tuple[str, Any]:
-        """Send one file. Returns the file's AI status, and the reply or the reason there is none."""
+    def _ask_ai(self, repo_path_obj, fa: FileAnalysis) -> tuple[str, dict, str]:
+        """Send one file, in parts if it is long. Returns its AI status, what was found, and what went wrong.
+
+        A file counts as reviewed only when every part was. What was found in
+        the other parts is kept all the same.
+        """
         assert self.llm is not None
         abs_path = repo_path_obj / fa.file_path
         content = read_file_content(abs_path)
         if content is None:
-            return "not_reviewed", "file could not be read"
-        try:
-            context = ""
-            if self.cross_file_context:
-                from app.services.context import build_context_for_file
-                context = build_context_for_file(
-                    repo_path_obj, abs_path, fa.language, content,
-                    max_tokens=self.cross_file_context_max_tokens,
-                )
-            result = self.llm.analyze_file(
-                fa.file_path, fa.language, content, frameworks=self.frameworks, context=context,
+            return "not_reviewed", {}, "file could not be read"
+        if not content.strip():
+            return "reviewed", ai_review.merge([]), ""
+        context = ""
+        if self.cross_file_context:
+            from app.services.context import build_context_for_file
+            context = build_context_for_file(
+                repo_path_obj, abs_path, fa.language, content, max_tokens=self.cross_file_context_max_tokens,
             )
-        except Exception as e:
-            return "failed", describe_ai_error(e)
-        return ("reviewed", result) if _usable(result) else ("failed", "AI reply was cut off or unreadable")
+        of_lines = count_lines(content)
+        waiting = [(*part, 0) for part in ai_review.split(content, self.max_file_tokens)]
+        replies: list[dict] = []
+        status, problems = "reviewed", []
+        while waiting:
+            first_line, text, halvings = waiting.pop(0)
+            if self.cancel_event and self.cancel_event.is_set():
+                return "not_reviewed", {}, "cancelled"
+            try:
+                reply = self._ask_about(fa, text, context, first_line, of_lines)
+                if _usable(reply):
+                    replies.append(reply)
+                    continue
+                problem = "AI reply was unreadable"
+            except ai_review.SpendingLimitReached:
+                status = "not_reviewed"
+                problems.append("the spending limit was reached")
+                break
+            except ReplyCutOff as e:
+                parts = ai_review.halves(first_line, text) if halvings < _MAX_HALVINGS else []
+                if parts:
+                    waiting = [(*part, halvings + 1) for part in parts] + waiting
+                    continue
+                problem = str(e)
+            except Exception as e:
+                problem = describe_ai_error(e)
+                if not isinstance(e, AIReplyError):
+                    status = "failed"
+                    problems.append(problem)
+                    break  # the service has a problem, so the other parts would fail too
+            status = "failed"
+            last = first_line + count_lines(text) - 1
+            problems.append(problem if last - first_line + 1 >= of_lines else f"{problem} (lines {first_line} to {last})")
+        return status, ai_review.merge(replies), "; ".join(problems[:3])
+
+    def _ask_about(self, fa: FileAnalysis, text: str, context: str, first_line: int, of_lines: int) -> dict:
+        assert self.llm is not None
+        for _ in range(2):  # an unreadable reply is rare, and a second one more so
+            reply = self.llm.analyze_file(
+                fa.file_path, fa.language, text, frameworks=self.frameworks, context=context,
+                first_line=first_line, of_lines=of_lines,
+            )
+            if _usable(reply):
+                break
+        return reply
 
     def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map):
         """One AI call per file, several at a time. A failed call is recorded and the scan goes on."""
         lock = threading.Lock()
         failures_in_a_row = 0
 
-        def review(fa: FileAnalysis) -> tuple[str, Any]:
+        def review(fa: FileAnalysis) -> tuple[str, dict, str]:
             nonlocal failures_in_a_row
             if self.cancel_event and self.cancel_event.is_set():
-                return "not_reviewed", "cancelled"
+                return "not_reviewed", {}, "cancelled"
             with lock:
                 if failures_in_a_row >= _MAX_CONSECUTIVE_AI_FAILURES:
-                    return "not_reviewed", "stopped after repeated AI errors"
-            status, detail = self._ask_ai(repo_path_obj, fa)
+                    return "not_reviewed", {}, "stopped after repeated AI errors"
+            status, found, problem = self._ask_ai(repo_path_obj, fa)
             with lock:
-                if status == "failed":
+                # An answer that cannot be used says nothing about the next file.
+                if problem.startswith(_REQUEST_FAILED):
                     failures_in_a_row += 1
-                elif status == "reviewed" and failures_in_a_row < _MAX_CONSECUTIVE_AI_FAILURES:
+                elif failures_in_a_row < _MAX_CONSECUTIVE_AI_FAILURES:
                     failures_in_a_row = 0
-            return status, detail
+            return status, found, problem
 
         total = len(candidates)
         if on_progress:
@@ -438,15 +515,15 @@ class CodeAnalyzer:
 
         # In the order sent, so that the same replies always give the same report.
         for future, fa in futures.items():
-            status, detail = future.result()
-            if status == "not_reviewed":
-                self._skip_ai(fa, detail)
-            elif status == "failed":
-                fa.ai_status, fa.skip_reason = "failed", detail
-            else:
-                built = [self._build_llm_issue(d, fa.file_path, coverage) for d in detail["issues"]]
+            status, reply, problem = future.result()
+            if reply:
+                built = [self._build_llm_issue(d, fa.file_path, coverage) for d in reply["issues"]]
                 self._add_llm_issues(fa, [x for x in built if x], all_issues, coverage)
-                fa.summary = str(detail.get("summary") or "")
+                fa.summary = reply["summary"]
+            if status == "not_reviewed":
+                self._skip_ai(fa, problem)
+            elif status == "failed":
+                fa.ai_status, fa.skip_reason = "failed", problem
 
         return self._synthesize(file_analyses, all_issues, coverage, on_progress, total, code_map)
 
@@ -472,18 +549,19 @@ class CodeAnalyzer:
             for fa in reviewed
         ]
         representative = sorted(
-            [i for i in all_issues if i.severity in (Severity.CRITICAL, Severity.HIGH)],
-            key=lambda x: (x.severity.value, x.category.value)
+            [i for i in all_issues if i.area == "app" and i.severity in (Severity.CRITICAL, Severity.HIGH)],
+            key=lambda x: (-SEVERITY_ORDER.index(x.severity.value), x.category.value)
         )[:25]
         try:
             structure = {"structure": describe_structure(code_map, all_issues)} if code_map else {}
             result = self.llm.synthesize_project(
                 file_summaries, representative, frameworks=self.frameworks, **structure,
             )
-        except Exception:
-            result = None
+            problem = "AI reply was unreadable"
+        except Exception as e:
+            result, problem = None, describe_ai_error(e)
         if not isinstance(result, dict) or result.get("_failed"):
-            coverage.ai.architecture_status = "failed"
+            coverage.ai.architecture_status, coverage.ai.architecture_error = "failed", problem
             return {}
         coverage.ai.architecture_status = "completed"
         coverage.ai.architecture_files = min(len(file_summaries), SYNTHESIS_FILE_LIMIT)
@@ -514,11 +592,11 @@ class CodeAnalyzer:
             on_progress(f"Sending {len(bundle_files)} files to AI for review...", len(bundle_files), len(bundle_files))
         try:
             result = self.llm.analyze_bundle(bundle_files, frameworks=self.frameworks)
-            error = None if _usable(result) else "AI reply was cut off or unreadable"
+            error = None if _usable(result) else "AI reply was unreadable"
         except Exception as e:
             error = describe_ai_error(e)
         if error:
-            coverage.ai.architecture_status = "failed"
+            coverage.ai.architecture_status, coverage.ai.architecture_error = "failed", error
             for fa in sent.values():
                 fa.ai_status, fa.skip_reason = "failed", error
             return {}

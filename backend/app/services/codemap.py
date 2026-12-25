@@ -332,6 +332,7 @@ def build(code: Path) -> dict:
     on_load: dict[str, set[str]] = {f: set() for f in texts}
     findings: list[dict] = []
     unread: list[str] = []
+    reasons: dict[str, str] = {}
     for file, text in sorted(texts.items()):
         if file.endswith(".py"):
             try:
@@ -343,8 +344,10 @@ def build(code: Path) -> dict:
                     targets = resolver.python(file, level, module, names) - {file}
                     edges[file] |= targets
                     on_load[file] |= targets if now else set()
-            except (SyntaxError, ValueError, RecursionError, MemoryError):
+            except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
                 unread.append(file)
+                if isinstance(e, SyntaxError) and e.lineno:
+                    reasons[file] = f"line {e.lineno}: {e.msg}"
                 continue
             findings += [{"rule": f"{kind}-in-loop", "file": file, "line": line, "loop": loop}
                          for line, (kind, loop) in sorted(loops.found.items())]
@@ -372,6 +375,7 @@ def build(code: Path) -> dict:
         },
         "findings": findings,
         "unread": unread,
+        "reasons": reasons,
     }
 
 
