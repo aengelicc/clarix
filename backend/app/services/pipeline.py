@@ -1,5 +1,6 @@
 """Runs one scan from start to finish: fetch, list files, static rules, AI review."""
 import threading
+from collections.abc import Iterable
 
 from app.core.config import settings
 from app.core.models import AnalyzeRequest, ProjectReport
@@ -20,18 +21,20 @@ def scan_mode(request: AnalyzeRequest) -> str:
     return "static" if request.static_only else request.analysis_mode
 
 
-def _build_llm(request: AnalyzeRequest) -> LLMClient | None:
-    if scan_mode(request) == "static":
-        return None
-    provider = (request.llm_provider or settings.llm_provider).lower()
+def build_llm(provider: str | None, api_key: str | None) -> LLMClient:
+    provider = (provider or settings.llm_provider).lower()
     if provider == "anthropic":
         server_key, model = settings.anthropic_api_key, settings.anthropic_model
     else:
         server_key, model = settings.openai_api_key, settings.openai_model
-    api_key = request.api_key or server_key
+    api_key = api_key or server_key
     if not api_key:
-        raise ScanError("AI review needs an API key. Add one in Analysis Settings, or choose Static only.")
+        raise ScanError("This needs an AI key. Add one in Analysis Settings on the start page. Static scans work without it.")
     return LLMClient(provider=provider, api_key=api_key, model=model)
+
+
+def _llm_for_scan(request: AnalyzeRequest) -> LLMClient | None:
+    return None if scan_mode(request) == "static" else build_llm(request.llm_provider, request.api_key)
 
 
 def check_request(request: AnalyzeRequest) -> None:
@@ -44,13 +47,13 @@ def check_request(request: AnalyzeRequest) -> None:
         get_framework_block(request.frameworks)
     except (IngestionError, ValueError) as e:
         raise ScanError(str(e)) from e
-    _build_llm(request)
+    _llm_for_scan(request)
 
 
 def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None = None,
-                 on_progress=None) -> ProjectReport:
+                 on_progress=None, earlier_files: Iterable[str] = ()) -> ProjectReport:
     """Run the full pipeline. Raises ScanError or ScanCancelled."""
-    llm_client = _build_llm(request)
+    llm_client = _llm_for_scan(request)
     ingestor = RepoIngestor(github_pat=request.github_pat or settings.github_pat)
     try:
         if on_progress:
@@ -83,6 +86,7 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
         report = analyzer.analyze_repo(
             repo_path, discovery.files, repo_name, source_type,
             on_progress=on_progress, mode=scan_mode(request), discovery=discovery,
+            earlier_files=earlier_files,
         )
         if ingestor.commit:
             report.metadata["commit"] = ingestor.commit

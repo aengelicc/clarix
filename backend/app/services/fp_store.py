@@ -140,12 +140,12 @@ def list_marks() -> list[dict[str, Any]]:
     return list(_load())
 
 
-def is_marked(
+def find_mark(
     file_path: str,
     rule_id: str | None = None,
     description_hash: str | None = None,
-) -> bool:
-    """True iff there's a mark that matches this issue.
+) -> dict[str, Any] | None:
+    """Return the mark that matches this issue, if there is one.
 
     `rule_id` is matched against the mark's `rule_id`; `description_hash`
     is matched against the mark's `description_hash`. A mark is
@@ -154,15 +154,24 @@ def is_marked(
     optional — see `add_mark` for the validation rules.
     """
     if not file_path:
-        return False
+        return None
     for mark in _load():
         if mark.get("file_path") != file_path:
             continue
         if rule_id is not None and mark.get("rule_id") == rule_id:
-            return True
+            return mark
         if description_hash is not None and mark.get("description_hash") == description_hash:
-            return True
-    return False
+            return mark
+    return None
+
+
+def is_marked(
+    file_path: str,
+    rule_id: str | None = None,
+    description_hash: str | None = None,
+) -> bool:
+    """True iff there's a mark that matches this issue."""
+    return find_mark(file_path, rule_id, description_hash) is not None
 
 
 def add_mark(

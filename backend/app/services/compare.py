@@ -1,0 +1,265 @@
+"""Compares two scans of the same code: what was fixed, what is left, what is new.
+
+A finding that is no longer reported counts as fixed only when the later scan
+really looked for it again. When its file was left out, its rule was off or its
+scanner did not run, it is "unconfirmed" and still counts as not fixed.
+"""
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from app.core.models import SEVERITY_ORDER, Issue, ProjectReport, SuppressedFinding
+from app.services.external_scanners import SCANNERS
+from app.services.sarif import all_issues
+from app.services.weaknesses import WEAKNESSES
+
+_SCANNER_NAMES = {s.id: s.name for s in SCANNERS}
+
+
+class ComparedFinding(BaseModel):
+    issue: Issue
+    reason: str = ""  # why it is in this list, when that needs explaining
+
+
+class ScanFacts(BaseModel):
+    generated_at: str
+    commit: str | None = None
+    source_sha256: str | None = None
+
+
+class Comparison(BaseModel):
+    earlier: ScanFacts
+    later: ScanFacts
+    fixed: list[ComparedFinding] = Field(default_factory=list)
+    unconfirmed: list[ComparedFinding] = Field(default_factory=list)
+    accepted: list[SuppressedFinding] = Field(default_factory=list)  # marked as false positives since
+    remaining: list[ComparedFinding] = Field(default_factory=list)
+    new: list[ComparedFinding] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+def facts(report: ProjectReport) -> ScanFacts:
+    return ScanFacts(generated_at=report.generated_at, commit=report.metadata.get("commit"),
+                     source_sha256=report.metadata.get("source_sha256"))
+
+
+def findings(report: ProjectReport) -> list[Issue]:
+    """Every finding, without reminders such as "dependencies file found"."""
+    return [i for i in all_issues(report) if i.rule_id or i.source == "llm"]
+
+
+def files_with_findings(report: ProjectReport) -> set[str]:
+    return {_path(i) for i in findings(report)}
+
+
+def _path(issue: Issue) -> str:
+    return issue.file.replace("\\", "/")
+
+
+def _kind(issue: Issue) -> tuple:
+    """What the finding is about. Another rule or scanner may report the same kind next time."""
+    if issue.source == "llm":
+        return ("llm", issue.category.value)
+    if issue.weakness == "infrastructure":
+        return (issue.rule_id, issue.description)  # the description names the resource
+    if issue.weakness and issue.weakness != "vulnerable-dependency":
+        return (WEAKNESSES[issue.weakness].merge_as or issue.weakness,)
+    return (issue.rule_id,)
+
+
+def _similar_ai_finding(a: Issue, b: Issue) -> bool:
+    """The AI words the same finding differently each time."""
+    close = a.line is not None and b.line is not None and abs(a.line - b.line) <= 3
+    return SequenceMatcher(None, a.description, b.description).ratio() >= (0.4 if close else 0.7)
+
+
+class _Matcher:
+    def __init__(self, earlier: list[Issue], later: list[Issue]):
+        self.earlier, self.later = earlier, later
+        self.pairs: list[tuple[Issue, Issue]] = []
+
+    def pair(self, key: Callable[[Issue], tuple | None], same: Callable[[Issue, Issue], bool] | None = None) -> None:
+        """Pair findings with an equal key, in line order. A key of None never matches."""
+        waiting: dict[tuple, list[Issue]] = defaultdict(list)
+        for issue in sorted(self.later, key=lambda i: i.line or 0):
+            if (k := key(issue)) is not None:
+                waiting[k].append(issue)
+        used, left = set(), []
+        for issue in sorted(self.earlier, key=lambda i: i.line or 0):
+            k = key(issue)
+            candidates = waiting.get(k, []) if k is not None else []
+            match = next((c for c in candidates if same is None or same(issue, c)), None)
+            if match is None:
+                left.append(issue)
+            else:
+                candidates.remove(match)
+                used.add(id(match))
+                self.pairs.append((issue, match))
+        self.earlier = left
+        self.later = [i for i in self.later if id(i) not in used]
+
+
+def _match(earlier: list[Issue], later: list[Issue], moved_from: set[str], moved_to: set[str]) -> _Matcher:
+    m = _Matcher(earlier, later)
+    # The same text on the same kind of finding, wherever it moved in the file.
+    m.pair(lambda i: (_path(i), _kind(i), i.line_hash) if i.line_hash else None)
+    m.pair(lambda i: (_path(i), _kind(i), i.description) if i.source == "llm" else None)
+    m.pair(lambda i: (_path(i), _kind(i)) if i.source == "llm" else None, same=_similar_ai_finding)
+    # A line that was edited but is still reported.
+    m.pair(lambda i: (_path(i), _kind(i)) if i.source != "llm" else None)
+
+    # A file that was renamed.
+    def renamed(issue: Issue) -> tuple | None:
+        return (_kind(issue), issue.line_hash) if issue.line_hash and _path(issue) in moved_from | moved_to else None
+    m.pair(renamed)
+    return m
+
+
+class _Coverage:
+    """Answers whether one report could have shown a finding."""
+
+    def __init__(self, report: ProjectReport):
+        assert report.coverage
+        self.c = report.coverage
+        self.files = {fa.file_path.replace("\\", "/"): fa for fa in report.file_analyses}
+        self.not_scanned = {f.path: f.reason for f in self.c.files_not_scanned}
+        self.partly = {f.path.replace("\\", "/") for f in self.c.files_partly_scanned}
+        self.scanners = {s.id: s for s in self.c.scanners}
+
+    def why_not_checked(self, issue: Issue, other: "_Coverage") -> str | None:
+        """The reason that this scan could have missed the finding, or None if it looked for it."""
+        path = _path(issue)
+        state = self.c.earlier_files.get(path)
+        if state == "gone":
+            return None
+        if path in self.not_scanned:
+            return f"The file was not scanned: {self.not_scanned[path]}."
+        if state == "left_out":
+            return "The file still exists but is left out of this scan, for example by .gitignore."
+        if issue.source == "llm":
+            return self._why_ai_missed(path, other)
+        for rule in [issue.rule_id or "", *issue.also_found_by]:
+            scanner, _, external = rule.partition(":")
+            reason = self._why_scanner_missed(scanner, path) if external else self._why_rule_missed(rule, path, other)
+            if reason:
+                return reason
+        if path not in self.files and state is None:
+            return "The file is not in this scan. Check that it was deleted."
+        return None
+
+    def _why_rule_missed(self, rule: str, path: str, other: "_Coverage") -> str | None:
+        if path in self.partly:
+            return "Some rules timed out on this file."
+        if not self.c.rules_run:
+            return None if self.c.rules_enabled == self.c.rules_total else "Some rules were turned off."
+        if rule not in self.c.rules_run:
+            return f"Rule {rule} was turned off."
+        if other.c.rules_run.get(rule, self.c.rules_run[rule]) != self.c.rules_run[rule]:
+            return f"Rule {rule} was changed between the scans."
+        return None
+
+    def _why_scanner_missed(self, scanner: str, path: str) -> str | None:
+        name = _SCANNER_NAMES.get(scanner, scanner)
+        run = self.scanners.get(scanner)
+        if run is None or run.status in ("missing", "failed"):
+            return f"{name} did not run."
+        if path in run.unread_files or (run.status == "partial" and not run.unread_files):
+            return f"{name} could not read this file."
+        return None
+
+    def _why_ai_missed(self, path: str, other: "_Coverage") -> str | None:
+        fa = self.files.get(path)
+        if not fa or fa.ai_status != "reviewed":
+            return "This file had no AI review."
+        return "The AI did not report this again, which does not prove that it is fixed. Check it by hand."
+
+
+def _settings_notes(earlier: ProjectReport, later: ProjectReport) -> list[str]:
+    notes = []
+    if earlier.metadata.get("analysis_mode") != later.metadata.get("analysis_mode"):
+        notes.append("The two scans used different analysis modes.")
+    elif earlier.metadata.get("llm_model") != later.metadata.get("llm_model"):
+        notes.append("The two scans used different AI models.")
+    a, b = ({s.id: s for s in r.coverage.scanners} if r.coverage else {} for r in (earlier, later))
+    for id_ in a.keys() & b.keys():
+        if a[id_].version and b[id_].version and a[id_].version != b[id_].version:
+            notes.append(f"{b[id_].name} changed from version {a[id_].version} to {b[id_].version}.")
+    low = [r.metadata.get("severity_threshold", "low") for r in (earlier, later)]
+    if low[0] != low[1]:
+        notes.append(f"The reports list findings from different severities up ({low[0]} and {low[1]}).")
+    digest = earlier.metadata.get("source_sha256")
+    if digest and digest == later.metadata.get("source_sha256"):
+        notes.append("The source files are the same in both scans.")
+    return sorted(notes)
+
+
+def _by_severity(items: Iterable[ComparedFinding]) -> list[ComparedFinding]:
+    return sorted(items, key=lambda f: (-SEVERITY_ORDER.index(f.issue.severity.value), f.issue.file, f.issue.line or 0))
+
+
+def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
+    if not earlier.coverage or not later.coverage:
+        raise ValueError("One of these reports was made by a version of Clarix that did not record what it checked. "
+                         "Scan again.")
+    old, now = _Coverage(earlier), _Coverage(later)
+    m = _match(findings(earlier), findings(later), old.files.keys() - now.files.keys(),
+               now.files.keys() - old.files.keys())
+    result = Comparison(earlier=facts(earlier), later=facts(later), notes=_settings_notes(earlier, later))
+    result.remaining = [
+        ComparedFinding(issue=b, reason=f"Moved from {_path(a)}." if _path(a) != _path(b) else "") for a, b in m.pairs
+    ]
+
+    # A finding that someone marked as a false positive was not fixed.
+    marks = {id(s.issue): s for s in later.coverage.suppressed}
+    hidden = _match(m.earlier, [s.issue for s in later.coverage.suppressed], set(), set())
+    result.accepted = [marks[id(b)] for _, b in hidden.pairs]
+
+    for issue in hidden.earlier:
+        before, after = old.files.get(_path(issue)), now.files.get(_path(issue))
+        if issue.source == "llm" and before and after and before.sha256 and before.sha256 == after.sha256:
+            result.unconfirmed.append(ComparedFinding(
+                issue=issue, reason="The AI did not report this again, but the file has not changed."))
+            continue
+        reason = now.why_not_checked(issue, old)
+        if reason:
+            result.unconfirmed.append(ComparedFinding(issue=issue, reason=reason))
+        else:
+            gone = now.c.earlier_files.get(_path(issue)) == "gone"
+            why = ["The file was deleted."] if gone else []
+            if issue.weakness == "secret":
+                why.append("The secret may still be in the git history, so check that it was revoked.")
+            result.fixed.append(ComparedFinding(issue=issue, reason=" ".join(why)))
+
+    was_accepted = _match(m.later, [s.issue for s in earlier.coverage.suppressed], set(), set())
+    accepted_before = {id(a) for a, _ in was_accepted.pairs}
+    for issue in m.later:
+        reason = ""
+        if id(issue) in accepted_before:
+            reason = "It was marked as a false positive in the earlier scan."
+        elif issue.source != "llm" and (_path(issue) in old.files or issue.rule_id and ":" in issue.rule_id):
+            missed = old.why_not_checked(issue, now)
+            if missed and "Check that it was deleted" not in missed:
+                reason = f"It may not be new. In the earlier scan: {missed}"
+        result.new.append(ComparedFinding(issue=issue, reason=reason))
+
+    for name in ("fixed", "unconfirmed", "remaining", "new"):
+        setattr(result, name, _by_severity(getattr(result, name)))
+    return result
+
+
+def load_report(text: str) -> ProjectReport:
+    return ProjectReport.model_validate_json(text)
+
+
+def paths_from(texts: Iterable[str]) -> set[str]:
+    """Files with findings in saved reports. Reports that cannot be read are ignored."""
+    paths: set[str] = set()
+    for text in texts:
+        try:
+            paths |= files_with_findings(load_report(text))
+        except ValueError:
+            continue
+    return {p for p in paths if p and not Path(p).is_absolute()}

@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS scans (
     ai_unfinished INTEGER NOT NULL DEFAULT 0,
     report TEXT
 );
+CREATE TABLE IF NOT EXISTS plans (
+    scan_id TEXT NOT NULL,
+    framework TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    PRIMARY KEY (scan_id, framework)
+);
 CREATE TABLE IF NOT EXISTS ai_replies (
     key TEXT PRIMARY KEY,
     expires_at REAL NOT NULL,

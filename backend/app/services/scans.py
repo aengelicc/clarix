@@ -18,6 +18,8 @@ from app.core.config import settings
 from app.core.models import AnalyzeRequest, ProjectReport, ScanSummary
 from app.services import database
 from app.services.analyzer import ScanCancelled
+from app.services.compare import paths_from
+from app.services.fix_plan import FixPlan
 from app.services.ingestion import is_remote
 from app.services.pipeline import ScanError, run_analysis, scan_mode
 
@@ -65,6 +67,20 @@ def _needs_ai_retry(report: ProjectReport) -> bool:
     return bool(ai and (ai.files_failed or ai.architecture_status == "failed"))
 
 
+def _source(request: AnalyzeRequest) -> str:
+    return request.source.strip()
+
+
+def _reports_of(source: str) -> list[str]:
+    """Recent reports on the same code, newest first."""
+    with database.connect() as db:
+        rows = db.execute(
+            "SELECT report FROM scans WHERE report IS NOT NULL AND trim(json_extract(request, '$.source')) = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 20", (source,),
+        ).fetchall()
+    return [row["report"] for row in rows]
+
+
 def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
     def on_progress(message: str, current: int = 0, total: int = 0) -> None:
         job.message, job.current, job.total = message, current, total
@@ -76,7 +92,10 @@ def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
                 raise ScanCancelled
             job.message = "Waiting for another scan to finish..."
         _set_status(scan_id, "running")
-        report = run_analysis(request, cancel_event=job.cancel, on_progress=on_progress)
+        report = run_analysis(
+            request, cancel_event=job.cancel, on_progress=on_progress,
+            earlier_files=paths_from(_reports_of(_source(request))),
+        )
         _save_report(scan_id, report)
     except ScanCancelled:
         _set_status(scan_id, "cancelled")
@@ -146,6 +165,7 @@ def delete(scan_id: str) -> None:
             raise ScanBusy
         with database.connect() as db:
             db.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
+            db.execute("DELETE FROM plans WHERE scan_id = ?", (scan_id,))
 
 
 def _summary(row) -> ScanSummary:
@@ -187,3 +207,33 @@ def get_report(scan_id: str) -> str | None:
     with database.connect() as db:
         row = db.execute("SELECT report FROM scans WHERE id = ?", (scan_id,)).fetchone()
     return row["report"] if row else None
+
+
+def previous_id(scan_id: str) -> str | None:
+    """The scan of the same code before this one that has a report."""
+    with database.connect() as db:
+        row = db.execute(
+            "SELECT earlier.id FROM scans AS earlier JOIN scans AS this ON this.id = ? "
+            "WHERE earlier.report IS NOT NULL AND earlier.id != this.id "
+            "AND (earlier.created_at, earlier.rowid) < (this.created_at, this.rowid) "
+            "AND trim(json_extract(earlier.request, '$.source')) = trim(json_extract(this.request, '$.source')) "
+            "ORDER BY earlier.created_at DESC, earlier.rowid DESC LIMIT 1", (scan_id,),
+        ).fetchone()
+    return row["id"] if row else None
+
+
+def save_plan(scan_id: str, plan: FixPlan) -> None:
+    with database.connect() as db:
+        # Nothing is saved when the scan was deleted while the AI was working.
+        db.execute(
+            "INSERT OR REPLACE INTO plans (scan_id, framework, plan) SELECT id, ?, ? FROM scans WHERE id = ?",
+            (plan.framework or "", plan.model_dump_json(), scan_id),
+        )
+
+
+def get_plan(scan_id: str, framework: str | None) -> FixPlan | None:
+    with database.connect() as db:
+        row = db.execute(
+            "SELECT plan FROM plans WHERE scan_id = ? AND framework = ?", (scan_id, (framework or "").lower()),
+        ).fetchone()
+    return FixPlan.model_validate_json(row["plan"]) if row else None

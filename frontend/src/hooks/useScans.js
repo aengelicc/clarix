@@ -1,15 +1,9 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { apiFetch, errorMessage } from '../lib/api';
+import { requestJson as request } from '../lib/api';
 
 const POLL_MS = 1000;
 
 export const isActive = (scan) => scan.status === 'queued' || scan.status === 'running';
-
-async function request(path, options) {
-  const response = await apiFetch(path, options);
-  if (!response.ok) throw new Error(await errorMessage(response, `Server error ${response.status}`));
-  return response.status === 204 ? null : response.json();
-}
 
 // Scans run on the server. This hook starts them, follows them and opens their reports.
 export function useScans() {
@@ -47,7 +41,7 @@ export function useScans() {
 
   const open = useCallback((id) => run(async () => {
     setWatchedId(null);
-    setReport(await request(`/scans/${id}/report`));
+    setReport({ scanId: id, data: await request(`/scans/${id}/report`) });
   }), [run]);
 
   const watched = scans.find((s) => s.id === watchedId);
@@ -77,6 +71,14 @@ export function useScans() {
     setWatchedId(id);
   }), [run, refresh]);
 
+  // Scans the same code again. The new report opens by itself, and the old one is kept.
+  const rescan = useCallback((id, keys) => run(async () => {
+    const scan = await request(`/scans/${id}/rescan`, { method: 'POST', body: JSON.stringify(keys) });
+    await refresh();
+    setWatchedId(scan.id);
+    setReport(null);
+  }), [run, refresh]);
+
   const cancel = useCallback((id) => run(async () => {
     await request(`/scans/${id}/cancel`, { method: 'POST' });
     await refresh();
@@ -89,5 +91,5 @@ export function useScans() {
 
   const closeReport = useCallback(() => setReport(null), []);
 
-  return { scans, starting, report, error, refresh, start, resume, cancel, remove, open, closeReport };
+  return { scans, starting, report, error, refresh, start, resume, rescan, cancel, remove, open, closeReport };
 }

@@ -40,7 +40,7 @@ def fake(_isolated):
 
 
 def _run(root, *names, timeout=60, **kwargs):
-    runs, issues = ext.run_scanners(
+    runs, issues, _ = ext.run_scanners(
         str(root), [SCANNERS[n] for n in names], max_file_size_kb=1000, timeout=timeout, **kwargs)
     return {r.id: r for r in runs}, issues
 
@@ -199,12 +199,12 @@ def test_cancelling_stops_the_scanner_and_what_it_started(tmp_path, fake):
 
 def test_njsscan_report(tmp_path):
     meta = {"cwe": "CWE-89: SQL Injection", "description": "Bad query. Long text", "severity": "ERROR"}
-    data = {"errors": [{"level": "warn", "path": "/x/b.js"}], "templates": {}, "nodejs": {"sqli": {
+    data = {"errors": [{"level": "warn", "path": str(tmp_path / "b.js")}], "templates": {}, "nodejs": {"sqli": {
         "metadata": meta, "files": [{"file_path": str(tmp_path / "a.js"), "match_lines": [5, 6]}]}}}
     result = ext._parse_njsscan(data, tmp_path)
     [issue] = result.issues
-    assert (issue.file, issue.line, issue.weakness, issue.severity, issue.description, result.unreadable) == (
-        "a.js", 5, "sql-injection", Severity.HIGH, "Bad query.", 1)
+    assert (issue.file, issue.line, issue.weakness, issue.severity, issue.description, result.unread) == (
+        "a.js", 5, "sql-injection", Severity.HIGH, "Bad query.", ["b.js"])
     with pytest.raises(ext.ScannerError):
         ext._parse_njsscan({"errors": ["semgrep not found"]}, tmp_path)
 
@@ -253,11 +253,12 @@ def test_checkov_report_includes_checks_that_the_repository_silenced(tmp_path):
         return {"check_id": check_id, "check_name": "Name", "file_path": "/infra/main.tf",
                 "file_line_range": [line, line + 3], "resource": "aws_s3_bucket.b"}
     data = [{"check_type": "terraform", "summary": {"parsing_errors": 1}, "results": {
+        "parsing_errors": [str(tmp_path / "bad.tf")],
         "failed_checks": [check("CKV_AWS_20", 1)], "skipped_checks": [check("CKV_AWS_18", 1)]}}]
     result = ext._parse_checkov(data, tmp_path)
     assert [(i.rule_id, i.severity.value, i.file, i.line) for i in merge_duplicates(result.issues)] == [
         ("checkov:CKV_AWS_20", "high", "infra/main.tf", 1), ("checkov:CKV_AWS_18", "medium", "infra/main.tf", 1)]
-    assert result.unreadable == 1
+    assert result.unread == ["bad.tf"]
     assert ext._parse_checkov({"passed": 0, "failed": 0}, tmp_path).issues == []
 
 
@@ -306,8 +307,9 @@ def test_only_the_same_problem_is_merged():
 
 def test_every_reference_belongs_to_a_checklist_entry(tmp_path):
     (tmp_path / "a.py").write_text("x = 1\n")
-    from app.services.coverage import _PREFIXES, _templates
-    items = [(_PREFIXES[name], i["ref_substring"]) for name, template in _templates().items() for i in template]
+    from app.services.coverage import _templates
+    from app.services.frameworks import FRAMEWORKS
+    items = [(FRAMEWORKS[name].prefix, i["ref_substring"]) for name, template in _templates().items() for i in template]
     for weakness in WEAKNESSES.values():
         for ref in weakness.refs:
             assert any(ref.startswith(prefix) and text in ref for prefix, text in items), ref

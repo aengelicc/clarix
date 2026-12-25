@@ -30,7 +30,7 @@ class AppErrorBoundary extends Component {
 }
 
 function App() {
-  const { scans, starting, report, error, refresh, start, resume, cancel, remove, open, closeReport } = useScans();
+  const { scans, starting, report, error, refresh, start, resume, rescan, cancel, remove, open, closeReport } = useScans();
   const [config, setConfig] = useState({
     max_files: 100,
     max_file_size_kb: 500,
@@ -42,10 +42,12 @@ function App() {
   });
 
   // Keys are never saved on the server, so a resumed scan needs them again.
-  const resumeScan = (scan) => resume(scan.id, {
+  const keysFor = (scan) => ({
     api_key: scan.llm_provider === config.llm_provider ? config.api_key || null : null,
     github_pat: config.github_pat || null,
   });
+  const resumeScan = (scan) => resume(scan.id, keysFor(scan));
+  const openScan = report && scans.find((s) => s.id === report.scanId);
   const [showRules, setShowRules] = useState(false);
 
   return (
@@ -100,7 +102,15 @@ function App() {
           </div>
         ) : (
           <AppErrorBoundary>
-            <Dashboard report={report} onReset={closeReport} />
+            <Dashboard
+              report={report.data}
+              scanId={report.scanId}
+              scans={scans}
+              config={config}
+              error={error}
+              onRescan={openScan && (() => rescan(openScan.id, keysFor(openScan)))}
+              onReset={closeReport}
+            />
           </AppErrorBoundary>
         )}
       </main>

@@ -21,3 +21,9 @@ export async function errorMessage(response, fallback) {
   const detail = body.detail || body.error;
   return typeof detail === 'string' ? detail : fallback;
 }
+
+export async function requestJson(path, options) {
+  const response = await apiFetch(path, options);
+  if (!response.ok) throw new Error(await errorMessage(response, `Server error ${response.status}`));
+  return response.status === 204 ? null : response.json();
+}

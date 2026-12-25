@@ -42,6 +42,7 @@ Clarix is built for the *right before I push* moment:
 |---|---|
 | 🛡️ **146 built-in rules** | Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, CIS v8 — no API key required. |
 | 🔎 **Open-source scanners** | Bandit, njsscan, Gitleaks, OSV-Scanner and Checkov, merged into one report without duplicates and mapped to each framework. |
+| 🔁 **Fix loop** | Turn a report into a short fix plan, rescan, see what was really fixed, and download a report for your auditor. |
 | 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. |
 | 🌐 **GitHub + local** | Paste a repo URL or browse a local folder. Public or private repos. |
 | ⚙️ **Rules manager** | Enable, disable, edit, add, or bulk-toggle rules from the UI. |
@@ -108,7 +109,16 @@ Open **http://localhost:5173** — the dev server proxies API calls to `:8000` a
 2. *(Optional)* Open **Analysis Settings** to pick an LLM provider, or toggle **Static analysis only** to skip LLM calls entirely.
 3. Click **Start Analysis**.
 
-Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, across five tabs: **Overview · Issues · Files · Compliance · AI Insights**. The Compliance tab has separate views for HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, and CIS Controls v8.
+Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, with tabs for the fix plan, changes since the last scan, each kind of finding, compliance and files. The Compliance tab has separate views for HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, and CIS Controls v8.
+
+### From report to fixed
+
+1. **Fix plan.** Findings with one cause become one task, worst first, for one framework or all of them. This is free. **Write steps with AI** asks for specific steps. It sends the grouped findings and the lines of code they point at, not whole files, and shows the size of the request first.
+2. **Fix.** Download the plan and work through it yourself or with a coding assistant.
+3. **Rescan.** The **Changes and audit** tab shows what is fixed, still open and new.
+4. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes. Print it to get a PDF.
+
+A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat. The audit report is evidence of what a scan found. It does not certify compliance.
 
 ### Resuming a scan
 
@@ -125,6 +135,11 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `GET /api/scans/{id}` | Status and progress |
 | `GET /api/scans/{id}/report` | Latest report |
 | `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none |
+| `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |
+| `POST /api/scans/{id}/plan` | Write the steps with AI; send `framework`, `llm_provider` and `api_key` |
+| `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan |
+| `GET /api/scans/{id}/comparison` | Changes since the scan before, or since `?baseline={id}` |
+| `GET /api/scans/{id}/audit-report` | HTML report; takes `baseline` and `framework` |
 | `POST /api/scans/{id}/cancel` | Stop |
 | `DELETE /api/scans/{id}` | Delete the scan and its report |
 
@@ -140,6 +155,13 @@ clarix scan ./src --format sarif --severity-threshold high --output results.sari
 # Leave files out (.gitignore-style, repeatable); the report lists them as not scanned
 clarix scan ./src --exclude "tests/" --exclude "*.md"
 
+# Plan, fix, rescan, report
+clarix scan ./src --format json -o before.json
+clarix plan before.json --framework hipaa -o plan.md    # add --ai for specific steps
+clarix scan ./src --format json -o after.json --baseline before.json
+clarix compare before.json after.json                   # exit code 1 when something is new
+clarix audit after.json --baseline before.json --framework hipaa -o audit.html
+
 # Or without installing
 python -m clarix_cli scan ./src --format text
 
@@ -149,7 +171,7 @@ clarix rules --scanner owasp
 
 | | |
 |---|---|
-| **Subcommands** | `scan`, `scanners`, `rules`, `version` |
+| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `scanners`, `rules`, `version` |
 | **Output formats** | `text`, `json`, `sarif` |
 | **Exit codes** | `0` clean · `1` findings at/above threshold · `2` usage error · `3` scan error |
 
@@ -218,6 +240,8 @@ All backend config lives in `backend/.env`:
 | `SCANNER_TIMEOUT_SECONDS` | `900`                 | Longest that one external scanner may run |
 | `OSV_OFFLINE`        | `false`                    | Look dependencies up in a downloaded copy of the OSV databases, so that package names are not sent to api.osv.dev |
 | `AI_CONCURRENCY`     | `4`                        | Files sent to the AI at the same time. Lower it if you hit rate limits |
+| `PLAN_TASKS_PER_REQUEST` | `8`                    | Problems sent to the AI in one request for a fix plan |
+| `PLAN_MAX_REQUESTS`  | `5`                        | Most AI requests for one plan; problems beyond that keep the built-in advice |
 | `MAX_CONCURRENT_SCANS` | `2`                      | Scans that run at the same time; others wait |
 | `DATA_DIR`           | `~/.clarix`                | Scans, reports and AI replies. Reports quote source code, so keep it private |
 | `LLM_CACHE_ENABLED`  | `true`                     | Save AI replies. When off, resuming a scan pays for every file again |

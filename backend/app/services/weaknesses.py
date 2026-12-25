@@ -173,6 +173,35 @@ WEAKNESSES: dict[str, Weakness] = {
     ),
 }
 
+TITLES = {
+    "secret": "Secrets in the code",
+    "default-credential": "Default credentials",
+    "sql-injection": "SQL injection",
+    "nosql-injection": "NoSQL injection",
+    "command-injection": "Command injection",
+    "code-injection": "Input run as code",
+    "deserialization": "Unsafe deserialization",
+    "xss": "Cross-site scripting (XSS)",
+    "xxe": "XML external entities (XXE)",
+    "path-traversal": "Path traversal",
+    "ssrf": "Server-side request forgery (SSRF)",
+    "open-redirect": "Open redirects",
+    "csrf": "Missing CSRF protection",
+    "tls-verification": "TLS certificate checks turned off",
+    "cleartext": "Unencrypted connections",
+    "weak-crypto": "Weak cryptography",
+    "weak-random": "Predictable random values",
+    "debug-mode": "Debug mode turned on",
+    "cors": "Open CORS policy",
+    "insecure-cookie": "Cookies without security flags",
+    "idor": "Records served without an ownership check",
+    "swallowed-exception": "Errors that are hidden",
+    "missing-audit-log": "Missing audit logs",
+    "auth-bypass": "Authentication bypass",
+    "vulnerable-dependency": "Vulnerable packages",
+    "infrastructure": "Insecure infrastructure settings",
+}
+
 _BY_CWE = {cwe: name for name, w in WEAKNESSES.items() for cwe in (w.cwe, *w.also_cwes)}
 _BY_RULE = {rule: name for name, w in WEAKNESSES.items() for rule in w.rules}
 

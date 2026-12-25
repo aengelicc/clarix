@@ -30,7 +30,7 @@ function summarize(checklist) {
   return { label: 'Incomplete', card: 'border-amber-200 bg-amber-50', text: 'text-amber-700' };
 }
 
-const FRAMEWORKS = [
+export const FRAMEWORKS = [
   { key: 'hipaa', label: 'HIPAA', color: 'teal', disclaimer: 'This assessment identifies technical indicators of potential HIPAA Security Rule gaps. It is not a substitute for a formal risk analysis by a qualified professional.' },
   { key: 'pci', label: 'PCI-DSS v4.0', color: 'blue', disclaimer: 'This assessment identifies technical indicators of PCI-DSS compliance gaps. A formal QSA assessment is required for official PCI-DSS certification.' },
   { key: 'gdpr', label: 'GDPR', color: 'purple', disclaimer: 'This assessment flags common GDPR technical implementation issues. Consult a DPO or legal counsel for full GDPR compliance review.' },

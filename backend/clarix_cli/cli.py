@@ -3,18 +3,22 @@
 Subcommands:
 - scan    Run static analysis on a local path. Output text/json/sarif.
 - scanners  Show which external scanners are installed.
+- plan    Turn a JSON report into a list of fix tasks, with AI steps if asked.
+- compare Show what was fixed, what is left and what is new between two JSON reports.
+- audit   Write an HTML report for an auditor from a JSON report.
 - rules   List all built-in rules (or filter by scanner).
 - version Print the Clarix version and exit.
 
 Exit codes:
   0  No findings at or above the severity threshold
-  1  Findings at or above the severity threshold were found
+  1  Findings at or above the severity threshold were found (compare: new findings)
   2  Usage / configuration error
   3  Internal error during scan
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from collections.abc import Sequence
@@ -98,6 +102,36 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Disable ANSI colour in text output.",
     )
 
+    scan.add_argument(
+        "--baseline", default=None, metavar="REPORT",
+        help="JSON report of an earlier scan. Shows what was fixed since, and records which files were deleted.",
+    )
+
+    # --- plan, compare, audit -----------------------------------------------
+    frameworks = ("hipaa", "pci", "gdpr", "soc2", "owasp", "cis")
+    plan = sub.add_parser("plan", help="Turn a JSON report into a list of fix tasks, worst first.")
+    plan.add_argument("report", help="JSON report from `clarix scan --format json`.")
+    plan.add_argument("--framework", choices=frameworks, default=None, help="Only findings for this framework.")
+    plan.add_argument(
+        "--ai", action="store_true",
+        help="Ask the AI for specific steps. Sends the grouped findings, not whole files. "
+             "Uses LLM_PROVIDER and its API key.",
+    )
+    plan.add_argument("--format", "-f", choices=("markdown", "json"), default="markdown")
+    plan.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
+
+    comparison = sub.add_parser("compare", help="Show what changed between two JSON reports of the same code.")
+    comparison.add_argument("earlier", help="JSON report of the earlier scan.")
+    comparison.add_argument("later", help="JSON report of the later scan.")
+    comparison.add_argument("--format", "-f", choices=("text", "json"), default="text")
+    comparison.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
+
+    audit = sub.add_parser("audit", help="Write an HTML report for an auditor from a JSON report.")
+    audit.add_argument("report", help="JSON report of the latest scan.")
+    audit.add_argument("--baseline", default=None, metavar="REPORT", help="JSON report of an earlier scan.")
+    audit.add_argument("--framework", choices=frameworks, default=None, help="Only this framework (default: all).")
+    audit.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
+
     # --- rules --------------------------------------------------------------
     rules = sub.add_parser("rules", help="List built-in rules.")
     rules.add_argument(
@@ -170,10 +204,11 @@ def _format_text(report, issues, *, use_color: bool) -> str:
     return "\n".join(lines)
 
 
-def _format_json(report, issues) -> str:
+def _format_json(report, issues, min_severity: str) -> str:
     """Emit the same ProjectReport shape but with only the issues that passed the threshold."""
     keep_ids = {id(i) for i in issues}
     report_dict = report.model_dump(mode="json")
+    report_dict["metadata"]["severity_threshold"] = min_severity
     report_dict["security_findings"] = [
         i.model_dump(mode="json") for i in (report.security_findings or []) if id(i) in keep_ids
     ]
@@ -204,6 +239,7 @@ def _run_scan(args: argparse.Namespace) -> int:
     """Execute the `scan` subcommand. Returns the desired process exit code."""
     from app.core.config import settings  # local import — keep CLI importable without app init
     from app.services.analyzer import CodeAnalyzer
+    from app.services.compare import compare, files_with_findings
     from app.services.external_scanners import select
     from app.services.file_utils import discover_files, no_files_message
     from app.services.sarif import all_issues
@@ -218,6 +254,12 @@ def _run_scan(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
+
+    baseline = None
+    if args.baseline:
+        baseline = _read_report(args.baseline)
+        if not baseline:
+            return EXIT_USAGE
 
     max_size = args.max_file_size_kb if args.max_file_size_kb is not None else settings.max_static_file_size_kb
 
@@ -252,12 +294,19 @@ def _run_scan(args: argparse.Namespace) -> int:
             source_type="local",
             mode="static",
             discovery=discovery,
+            earlier_files=files_with_findings(baseline) if baseline else (),
         )
     except Exception as e:
         print(f"error: scan failed: {e}", file=sys.stderr)
         return EXIT_SCAN_ERROR
 
     issues = _filter_issues(all_issues(report), args.severity_threshold)
+
+    if baseline:
+        try:
+            print(_summarize(compare(baseline, report)), file=sys.stderr)
+        except ValueError as e:
+            print(f"warning: cannot compare: {e}", file=sys.stderr)
 
     if args.output or args.format != "text":
         for note in (report.coverage.notes if report.coverage else []):
@@ -270,7 +319,7 @@ def _run_scan(args: argparse.Namespace) -> int:
         else:
             print(text)
     elif args.format == "json":
-        text = _format_json(report, issues)
+        text = _format_json(report, issues, args.severity_threshold)
         if args.output:
             Path(args.output).write_text(text, encoding="utf-8")
         else:
@@ -286,6 +335,105 @@ def _run_scan(args: argparse.Namespace) -> int:
     fail_rank = SEVERITY_RANK[fail_on]
     has_failing = any(SEVERITY_RANK.get(i.severity.value, 0) >= fail_rank for i in issues)
     return EXIT_FINDINGS if has_failing else EXIT_OK
+
+
+def _read_report(path: str):
+    """Load a JSON report, or print why it cannot be used and return None."""
+    from app.services.compare import load_report
+    try:
+        return load_report(Path(path).read_text(encoding="utf-8"))
+    except OSError as e:
+        print(f"error: cannot read {path}: {e.strerror}", file=sys.stderr)
+    except ValueError:
+        print(f"error: {path} is not a Clarix JSON report. Make one with: clarix scan PATH --format json -o FILE",
+              file=sys.stderr)
+    return None
+
+
+def _write(text: str, output: str | None) -> None:
+    if output:
+        Path(output).write_text(text, encoding="utf-8")
+    else:
+        print(text)
+
+
+def _summarize(comparison) -> str:
+    return (f"Since {comparison.earlier.generated_at[:19]}: {len(comparison.fixed)} fixed, "
+            f"{len(comparison.unconfirmed)} not confirmed as fixed, {len(comparison.accepted)} marked as false "
+            f"positives, {len(comparison.remaining)} still open, {len(comparison.new)} new.")
+
+
+def _run_plan(args: argparse.Namespace) -> int:
+    from app.services.fix_plan import add_ai_steps, build_plan, plan_markdown
+    from app.services.pipeline import ScanError, build_llm
+    report = _read_report(args.report)
+    if not report:
+        return EXIT_USAGE
+    plan = build_plan(report, args.framework)
+    if args.ai:
+        try:
+            llm = build_llm(None, None)
+        except (ScanError, ValueError):
+            print("error: --ai needs LLM_PROVIDER and its API key, such as ANTHROPIC_API_KEY.", file=sys.stderr)
+            return EXIT_USAGE
+        print(f"Sending {plan.ai.tasks} tasks to {llm.model} in {plan.ai.requests} requests "
+              f"(about {plan.ai.input_tokens:,} input tokens).", file=sys.stderr)
+        add_ai_steps(plan, report, llm)
+        if plan.ai.status == "failed":
+            print(f"error: {plan.ai.error}", file=sys.stderr)
+            return EXIT_SCAN_ERROR
+        if plan.ai.status == "partial":
+            planned = sum(t.planned_by_ai for t in plan.tasks)
+            print(f"warning: {len(plan.tasks) - planned} of {len(plan.tasks)} tasks have built-in advice only. "
+                  f"{plan.ai.error}".rstrip(), file=sys.stderr)
+    _write(plan_markdown(plan) if args.format == "markdown" else plan.model_dump_json(indent=2), args.output)
+    return EXIT_OK
+
+
+def _run_compare(args: argparse.Namespace) -> int:
+    from app.services.compare import compare
+    earlier, later = _read_report(args.earlier), _read_report(args.later)
+    if not earlier or not later:
+        return EXIT_USAGE
+    try:
+        result = compare(earlier, later)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.format == "json":
+        _write(result.model_dump_json(indent=2), args.output)
+    else:
+        lines = [_summarize(result), *(f"note: {n}" for n in result.notes)]
+        for title, items in (("New", result.new), ("Not confirmed as fixed", result.unconfirmed),
+                             ("Still open", result.remaining), ("Fixed", result.fixed)):
+            if items:
+                lines += ["", f"{title}:"]
+            for f in items:
+                place = f.issue.file + (f":{f.issue.line}" if f.issue.line else "")
+                lines.append(f"  {f.issue.severity.value.upper():>8s}  {place}  {f.issue.description}")
+                if f.reason:
+                    lines.append(f"            {f.reason}")
+        _write("\n".join(lines), args.output)
+    return EXIT_FINDINGS if result.new else EXIT_OK
+
+
+def _run_audit(args: argparse.Namespace) -> int:
+    from app.services.audit_report import build_audit_report
+    from app.services.compare import compare
+    report = _read_report(args.report)
+    baseline = _read_report(args.baseline) if args.baseline else None
+    if not report or (args.baseline and not baseline):
+        return EXIT_USAGE
+    try:
+        page = build_audit_report(
+            report, compare(baseline, report) if baseline else None, args.framework,
+            hashlib.sha256(Path(args.report).read_bytes()).hexdigest(),
+        )
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_USAGE
+    _write(page, args.output)
+    return EXIT_OK
 
 
 def _run_scanners() -> int:
@@ -326,6 +474,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_OK
     if args.command == "scan":
         return _run_scan(args)
+    if args.command == "plan":
+        return _run_plan(args)
+    if args.command == "compare":
+        return _run_compare(args)
+    if args.command == "audit":
+        return _run_audit(args)
     if args.command == "scanners":
         return _run_scanners()
     if args.command == "rules":

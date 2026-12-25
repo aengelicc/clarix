@@ -1,5 +1,5 @@
 import { useState, Component } from 'react';
-import { ArrowLeft, Download, FileText, Code2, Shield, Bug, Zap, Hammer, HeartPulse, AlertOctagon, Settings2 } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Code2, Shield, Bug, Zap, Hammer, HeartPulse, AlertOctagon, Settings2, ListChecks, GitCompare, RefreshCw } from 'lucide-react';
 
 class TabErrorBoundary extends Component {
   constructor(props) {
@@ -27,6 +27,9 @@ class TabErrorBoundary extends Component {
 }
 import CoverageNotice, { SCANNER_STATUS, ScannerList } from './CoverageNotice';
 import { apiFetch, errorMessage } from '../lib/api';
+import { downloadBlob } from '../lib/download';
+import Changes from './Changes';
+import FixPlan from './FixPlan';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
 import FileExplorer from './FileExplorer';
@@ -36,6 +39,8 @@ import RulesManager from './RulesManager';
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: FileText },
+  { id: 'plan', label: 'Fix plan', icon: ListChecks },
+  { id: 'changes', label: 'Changes and audit', icon: GitCompare },
   { id: 'security', label: 'Security', icon: Shield },
   { id: 'bugs', label: 'Bugs', icon: Bug },
   { id: 'performance', label: 'Performance', icon: Zap },
@@ -45,18 +50,26 @@ const TABS = [
   { id: 'rules', label: 'Rules', icon: Settings2 },
 ];
 
-export default function Dashboard({ report, onReset }) {
+export default function Dashboard({ report, scanId, scans, config, error, onRescan, onReset }) {
   const [activeTab, setActiveTab] = useState('overview');
   const aiReviewed = report.coverage?.ai.files_reviewed > 0;
 
+  const filename = `clarix_${report.repo_name.replace(/[^\w.-]+/g, '_')}`;
+
   const exportMarkdown = () => {
     const md = generateMarkdown(report);
-    downloadFile(md, `codegate_${report.repo_name.replace('/', '_')}.md`, 'text/markdown');
+    downloadBlob(new Blob([md], { type: 'text/markdown' }), `${filename}.md`);
   };
 
-  const exportJSON = () => {
-    const json = JSON.stringify(report, null, 2);
-    downloadFile(json, `codegate_${report.repo_name.replace('/', '_')}.json`, 'application/json');
+  // The saved file itself, so that it matches the fingerprint in the audit report.
+  const exportJSON = async () => {
+    try {
+      const resp = await apiFetch(`/scans/${scanId}/report`);
+      if (!resp.ok) throw new Error(await errorMessage(resp, resp.statusText));
+      downloadBlob(await resp.blob(), `${filename}.json`);
+    } catch (e) {
+      alert(`JSON export failed: ${e.message}`);
+    }
   };
 
   const exportSARIF = async () => {
@@ -69,14 +82,7 @@ export default function Dashboard({ report, onReset }) {
         alert(`SARIF export failed: ${await errorMessage(resp, resp.statusText)}`);
         return;
       }
-      const blob = await resp.blob();
-      const filename = `clarix_${report.repo_name.replace(/[^\w.-]+/g, '_')}.sarif`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(await resp.blob(), `${filename}.sarif`);
     } catch (e) {
       alert(`SARIF export failed: ${e.message}`);
     }
@@ -85,12 +91,18 @@ export default function Dashboard({ report, onReset }) {
   return (
     <div className="space-y-6">
       {/* Top Bar */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <button onClick={onReset} className="btn-secondary">
           <ArrowLeft size={18} />
           New Analysis
         </button>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {onRescan && (
+            <button onClick={onRescan} className="btn-primary text-sm" title="Scan the same code again and compare">
+              <RefreshCw size={16} />
+              Rescan
+            </button>
+          )}
           <button onClick={exportMarkdown} className="btn-secondary text-sm">
             <Download size={16} />
             Markdown
@@ -105,6 +117,8 @@ export default function Dashboard({ report, onReset }) {
           </button>
         </div>
       </div>
+
+      {error && <p role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</p>}
 
       {/* Metrics */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -153,6 +167,8 @@ export default function Dashboard({ report, onReset }) {
       <div className="min-h-[400px]">
         <TabErrorBoundary key={activeTab}>
           {activeTab === 'overview' && <ProjectOverview report={report} />}
+          {activeTab === 'plan' && <FixPlan scanId={scanId} config={config} />}
+          {activeTab === 'changes' && <Changes scanId={scanId} scans={scans} />}
           {activeTab === 'security' && <IssueList issues={getIssuesByCategory(report, 'security')} title="Security Findings" />}
           {activeTab === 'bugs' && <IssueList issues={getIssuesByCategory(report, 'bug')} title="Bugs" notChecked={!aiReviewed} />}
           {activeTab === 'performance' && <IssueList issues={getIssuesByCategory(report, 'performance')} title="Performance Issues" notChecked={!aiReviewed} />}
@@ -187,16 +203,6 @@ function getIssuesByCategory(report, category) {
     if (issue.category === category) issues.push(issue);
   });
   return issues;
-}
-
-function downloadFile(content, filename, type) {
-  const blob = new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 function coverageMarkdown(coverage) {

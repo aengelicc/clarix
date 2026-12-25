@@ -1,8 +1,9 @@
 """Main analysis orchestrator."""
+import hashlib
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,10 +15,11 @@ from app.core.models import (
     ProjectReport,
     ScanCoverage,
     Severity,
+    SuppressedFinding,
     UncheckedFile,
 )
 from app.services.cis_controls import build_cis_checklist, scan_cis
-from app.services.coverage import apply_coverage_to_checklists, finish_coverage
+from app.services.coverage import apply_coverage_to_checklists, fingerprint, finish_coverage
 from app.services.external_scanners import Scanner, run_scanners
 from app.services.file_utils import Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.gdpr import build_gdpr_checklist, scan_gdpr
@@ -41,7 +43,7 @@ class ScanCancelled(Exception):
     """The person stopped the scan."""
 
 
-def _describe_ai_error(error: Exception) -> str:
+def describe_ai_error(error: Exception) -> str:
     """Name the failure without its message, which can contain the API key."""
     status = getattr(error, "status_code", None)
     return f"AI request failed ({type(error).__name__}{f', HTTP {status}' if status else ''})"
@@ -99,12 +101,9 @@ class CodeAnalyzer:
         )
 
     def _merge_and_filter(self, found: list[Issue], coverage: ScanCoverage) -> list[Issue]:
-        merged = merge_duplicates(found)
-        kept = self._filter_false_positives(merged)
-        coverage.findings_suppressed += len(merged) - len(kept)
-        return kept
+        return self._filter_false_positives(merge_duplicates(found), coverage)
 
-    def _filter_false_positives(self, issues: list[Issue]) -> list[Issue]:
+    def _filter_false_positives(self, issues: list[Issue], coverage: ScanCoverage) -> list[Issue]:
         """Drop issues that match an FP mark in the store.
 
         Static-scanner issues (rule_id set) match on (file_path, rule_id).
@@ -119,12 +118,18 @@ class CodeAnalyzer:
         kept: list[Issue] = []
         for issue in issues:
             if issue.rule_id is not None:
-                if any(fp_store.is_marked(issue.file, rule_id=r) for r in [issue.rule_id, *issue.also_found_by]):
-                    continue
+                marks = [fp_store.find_mark(issue.file, rule_id=r) for r in [issue.rule_id, *issue.also_found_by]]
             else:
-                if fp_store.is_marked(issue.file, description_hash=hash_description(issue.description)):
-                    continue
-            kept.append(issue)
+                marks = [fp_store.find_mark(issue.file, description_hash=hash_description(issue.description))]
+            mark = next((m for m in marks if m), None)
+            if not mark:
+                kept.append(issue)
+                continue
+            coverage.findings_suppressed += 1
+            coverage.suppressed.append(SuppressedFinding(
+                issue=issue, reason=mark.get("reason") or "", marked_by=mark.get("marked_by") or "",
+                marked_at=mark.get("marked_at") or "",
+            ))
         return kept
 
     def analyze_repo(
@@ -138,6 +143,7 @@ class CodeAnalyzer:
         # backward compat — callers that still pass static_only=True are handled in analysis.py
         static_only: bool = False,
         discovery: Discovery | None = None,
+        earlier_files: Iterable[str] = (),  # had findings in an earlier scan
     ) -> ProjectReport:
         if static_only or self.llm is None:
             mode = "static"
@@ -149,8 +155,9 @@ class CodeAnalyzer:
 
         coverage = ScanCoverage()
         external: dict[str, list[Issue]] = {}
+        given_to_scanners: set[str] = set()
         if self.scanners:
-            coverage.scanners, found = run_scanners(
+            coverage.scanners, found, given_to_scanners = run_scanners(
                 repo_path, self.scanners, cancel=self.cancel_event, on_progress=on_progress, **self.scanner_options,
             )
             self._check_cancel()
@@ -165,6 +172,15 @@ class CodeAnalyzer:
         # What is left is in files that the static rules do not read, such as lock files.
         repo_issues = self._merge_and_filter([i for found in external.values() for i in found], coverage)
         all_issues.extend(repo_issues)
+        scanned = given_to_scanners | {Path(fa.file_path).as_posix() for fa in file_analyses if fa.analyzed}
+        for path in earlier_files:
+            if path in scanned:
+                coverage.earlier_files[path] = "present"
+            elif Path(path).is_absolute() or ".." in Path(path).parts:
+                continue
+            else:
+                exists = (repo_path_obj / path).exists()
+                coverage.earlier_files[path] = "left_out" if exists else "gone"
 
         synthesis: dict = {}
         if mode != "static":
@@ -248,8 +264,12 @@ class CodeAnalyzer:
                 "llm_provider": self.llm.provider if self.llm else "none",
                 "llm_model": self.llm.model if self.llm else "static-only",
                 "analysis_mode": mode,
+                # Identifies the exact code that was scanned, also without a commit.
+                "source_sha256": hashlib.sha256("".join(
+                    f"{fa.sha256}  {Path(fa.file_path).as_posix()}\n" for fa in file_analyses
+                ).encode()).hexdigest(),
             },
-            generated_at=datetime.now().isoformat()
+            generated_at=datetime.now(UTC).isoformat()
         )
 
     # ------------------------------------------------------------------
@@ -285,9 +305,22 @@ class CodeAnalyzer:
                     path=path, reason=f"{n} rule{'s' if n != 1 else ''} timed out",
                 ))
             issues = self._merge_and_filter(found + external.pop(rel_path.as_posix(), []), coverage)
+            lines = content.splitlines()
+            secrets = {i.line for i in issues if i.weakness == "secret"}
+            for issue in issues:
+                if not issue.line or issue.line > len(lines):
+                    continue
+                if issue.line in secrets:
+                    # Reports get shared, and a secret could also be guessed from a fingerprint.
+                    issue.code_snippet = None
+                    continue
+                text = " ".join(lines[issue.line - 1].split())
+                issue.line_hash = fingerprint(text)
+                issue.code_snippet = issue.code_snippet or text[:300] or None
             all_issues.extend(issues)
             file_analyses.append(FileAnalysis(
                 file_path=path, language=language, size_bytes=size,
+                sha256=hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest(),
                 issues=issues, token_count=estimate_tokens(content),
             ))
         return file_analyses
@@ -336,8 +369,7 @@ class CodeAnalyzer:
             return None
 
     def _add_llm_issues(self, fa: FileAnalysis, issues: list[Issue], all_issues, coverage) -> int:
-        kept = self._filter_false_positives(issues)
-        coverage.findings_suppressed += len(issues) - len(kept)
+        kept = self._filter_false_positives(issues, coverage)
         fa.issues = fa.issues + kept
         fa.ai_status = "reviewed"
         all_issues.extend(kept)
@@ -362,7 +394,7 @@ class CodeAnalyzer:
                 fa.file_path, fa.language, content, frameworks=self.frameworks, context=context,
             )
         except Exception as e:
-            return "failed", _describe_ai_error(e)
+            return "failed", describe_ai_error(e)
         return ("reviewed", result) if _usable(result) else ("failed", "AI reply was cut off or unreadable")
 
     def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
@@ -472,7 +504,7 @@ class CodeAnalyzer:
             result = self.llm.analyze_bundle(bundle_files, frameworks=self.frameworks)
             error = None if _usable(result) else "AI reply was cut off or unreadable"
         except Exception as e:
-            error = _describe_ai_error(e)
+            error = describe_ai_error(e)
         if error:
             coverage.ai.architecture_status = "failed"
             for fa in sent.values():

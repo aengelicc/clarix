@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { Filter, Search, ChevronDown, ChevronUp, FileWarning } from 'lucide-react';
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-const SEVERITY_COLORS = {
+export const SEVERITY_COLORS = {
   critical: 'bg-red-100 text-red-700 border-red-200',
   high: 'bg-orange-100 text-orange-700 border-orange-200',
   medium: 'bg-yellow-100 text-yellow-700 border-yellow-200',
