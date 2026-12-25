@@ -159,8 +159,8 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
               </div>
             </div>
 
-            {/* API Configuration */}
-            <div className={config.analysis_mode === 'static' ? 'opacity-40 pointer-events-none select-none' : ''}>
+            {/* API Configuration. Also for static scans: a private repo needs its token, and a fix plan can use the AI. */}
+            <div>
               <div className="flex items-center gap-1.5 mb-3">
                 <KeyRound size={14} className="text-slate-500" />
                 <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">API Configuration</span>

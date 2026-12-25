@@ -41,6 +41,7 @@ class Issue(BaseModel):
     weakness: str | None = None  # class from app/services/weaknesses.py
     cwe: str | None = None
     also_found_by: list[str] = Field(default_factory=list)  # rules that reported the same problem
+    line_hash: str | None = None  # fingerprint of the line's text, to recognise it after it moves
 
 
 # What a checklist entry can say. None of these means "compliant": a scan can
@@ -75,6 +76,7 @@ class FileAnalysis(BaseModel):
     file_path: str
     language: str
     size_bytes: int
+    sha256: str | None = None  # of the text that was scanned
     issues: list[Issue] = Field(default_factory=list)
     summary: str = ""
     token_count: int = 0
@@ -105,6 +107,16 @@ class ScannerRun(BaseModel):
     status: Literal["completed", "partial", "failed", "missing", "not_applicable"]
     detail: str = ""
     findings: int = 0  # before duplicates are merged
+    version: str = ""
+    unread_files: list[str] = Field(default_factory=list)  # could not be parsed
+
+
+class SuppressedFinding(BaseModel):
+    """A finding hidden by a false-positive mark, with the reason that was given."""
+    issue: Issue
+    reason: str = ""
+    marked_by: str = ""
+    marked_at: str = ""
 
 
 class ScanCoverage(BaseModel):
@@ -119,7 +131,11 @@ class ScanCoverage(BaseModel):
     unsupported_files: int = 0
     rules_enabled: int = 0
     rules_total: int = 0
+    rules_run: dict[str, str] = Field(default_factory=dict)  # rule id to a fingerprint of its definition
     findings_suppressed: int = 0
+    suppressed: list[SuppressedFinding] = Field(default_factory=list)
+    # What became of files that had findings in an earlier scan of the same code.
+    earlier_files: dict[str, Literal["present", "left_out", "gone"]] = Field(default_factory=dict)
     scanners: list[ScannerRun] = Field(default_factory=list)
     ai: AICoverage = Field(default_factory=AICoverage)
     complete: bool = False
@@ -210,6 +226,12 @@ class AnalyzeRequest(BaseModel):
 
 class ResumeRequest(BaseModel):
     github_pat: str | None = None
+    api_key: str | None = None
+
+
+class PlanRequest(BaseModel):
+    framework: str | None = None
+    llm_provider: str | None = None
     api_key: str | None = None
 
 

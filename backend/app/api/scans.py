@@ -1,10 +1,15 @@
-"""API routes for background scans."""
+"""API routes for background scans, their fix plans, comparisons and audit reports."""
+import hashlib
+
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.api.analysis import check_source
-from app.core.models import AnalyzeRequest, ResumeRequest, ScanSummary
+from app.core.models import AnalyzeRequest, PlanRequest, ProjectReport, ResumeRequest, ScanSummary
 from app.services import scans
-from app.services.pipeline import ScanError, check_request
+from app.services.audit_report import build_audit_report
+from app.services.compare import Comparison, compare, load_report
+from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
+from app.services.pipeline import ScanError, build_llm, check_request
 
 router = APIRouter()
 
@@ -69,6 +74,95 @@ def resume_scan(scan_id: str, keys: ResumeRequest, http_request: Request):
     except scans.ScanBusy:
         raise HTTPException(status_code=409, detail=_BUSY) from None
     return _get(scan_id)
+
+
+@router.post("/scans/{scan_id}/rescan", response_model=ScanSummary, status_code=202)
+def rescan(scan_id: str, keys: ResumeRequest, http_request: Request):
+    """Scan the same code again with the same settings, as a new scan. The earlier report is kept."""
+    request = scans.get_request(scan_id)
+    if not request:
+        raise HTTPException(status_code=404, detail="Scan not found.")
+    return start_scan(request.model_copy(update=keys.model_dump()), http_request)
+
+
+def _report(scan_id: str) -> ProjectReport:
+    text = scans.get_report(scan_id)
+    if text is None:
+        raise HTTPException(status_code=404, detail="This scan has no report.")
+    return load_report(text)
+
+
+def _plan(scan_id: str, framework: str | None) -> FixPlan:
+    """The saved AI plan if it is about the current report, or else the free one."""
+    report = _report(scan_id)
+    saved = scans.get_plan(scan_id, framework)
+    if saved and saved.report_generated_at == report.generated_at:
+        return saved
+    try:
+        return build_plan(report, framework)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.get("/scans/{scan_id}/plan", response_model=FixPlan)
+def get_plan(scan_id: str, framework: str | None = None):
+    """The fix plan. Without an AI plan it has built-in advice, and says what an AI plan would send."""
+    return _plan(scan_id, framework)
+
+
+@router.get("/scans/{scan_id}/plan.md")
+def get_plan_markdown(scan_id: str, framework: str | None = None):
+    return Response(content=plan_markdown(_plan(scan_id, framework)), media_type="text/markdown; charset=utf-8")
+
+
+@router.post("/scans/{scan_id}/plan", response_model=FixPlan)
+def make_ai_plan(scan_id: str, body: PlanRequest):
+    """Ask the AI for specific fix steps and save the plan. Replies already paid for are reused."""
+    report = _report(scan_id)
+    try:
+        plan = build_plan(report, body.framework)
+        llm = build_llm(body.llm_provider, body.api_key)
+    except (ScanError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    plan = add_ai_steps(plan, report, llm)
+    if plan.ai.status != "failed":
+        scans.save_plan(scan_id, plan)
+    return plan
+
+
+def _compare(scan_id: str, report: ProjectReport, baseline: str | None) -> Comparison | None:
+    """Compare with the given scan, or with the one before. None when there is no earlier scan."""
+    _get(scan_id)
+    baseline = baseline or scans.previous_id(scan_id)
+    if not baseline:
+        return None
+    try:
+        return compare(_report(baseline), report)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.get("/scans/{scan_id}/comparison", response_model=Comparison | None)
+def get_comparison(scan_id: str, baseline: str | None = None):
+    """What was fixed, what is left and what is new since an earlier scan."""
+    return _compare(scan_id, _report(scan_id), baseline)
+
+
+@router.get("/scans/{scan_id}/audit-report")
+def get_audit_report(scan_id: str, baseline: str | None = None, framework: str | None = None):
+    """A single HTML file for an auditor, for one framework or all of them."""
+    report = _report(scan_id)
+    comparison = _compare(scan_id, report, baseline)
+    try:
+        saved = scans.get_report(scan_id) or ""
+        page = build_audit_report(report, comparison, framework, hashlib.sha256(saved.encode()).hexdigest())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return Response(
+        content=page, media_type="text/html; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="clarix-audit-report.html"',
+                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"},
+    )
 
 
 @router.post("/scans/{scan_id}/cancel", response_model=ScanSummary)

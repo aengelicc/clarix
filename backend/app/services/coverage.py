@@ -4,6 +4,7 @@ An empty findings list means little unless the reader knows what was looked
 at. This module turns skipped files, unfinished rules and failed AI calls into
 `ScanCoverage`, and sets each compliance entry's status from it.
 """
+import hashlib
 from collections.abc import Sequence
 
 from app.core.models import (
@@ -16,7 +17,12 @@ from app.core.models import (
 from app.services import rules_store
 from app.services.external_scanners import SCANNERS
 from app.services.file_utils import Discovery
+from app.services.frameworks import FRAMEWORKS
 from app.services.weaknesses import WEAKNESSES
+
+
+def fingerprint(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
 def _count(n: int, singular: str) -> str:
@@ -78,7 +84,9 @@ def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discover
     c.files_found = c.files_scanned + len(c.files_not_scanned)
 
     c.rules_total = len(rules_store.get_all_rules())
-    c.rules_enabled = len(rules_store.get_active_rules())
+    active = rules_store.get_active_rules()
+    c.rules_enabled = len(active)
+    c.rules_run = {r.id: fingerprint(f"{r.pattern}\n{r.language}") for r in active}
 
     for fa in file_analyses:
         entry = UncheckedFile(path=fa.file_path, reason=fa.skip_reason or "")
@@ -91,10 +99,6 @@ def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discover
 
     c.notes = _notes(c)
     c.complete = not c.notes
-
-
-# What each framework's references start with.
-_PREFIXES = {"hipaa": "§164", "pci": "PCI-DSS", "gdpr": "GDPR", "soc2": "SOC 2", "owasp": "A", "cis": "CIS v8"}
 
 
 def _templates() -> dict[str, list[dict]]:
@@ -128,7 +132,7 @@ def apply_coverage_to_checklists(
             external = [
                 run.status for run in c.scanners
                 if run.status != "not_applicable"
-                and any(ref.startswith(_PREFIXES[scanner]) and spec["ref_substring"] in ref for ref in covered[run.id])
+                and any(ref.startswith(FRAMEWORKS[scanner].prefix) and spec["ref_substring"] in ref for ref in covered[run.id])
             ]
             scanned = [status for status in external if status in ("completed", "partial")]
             if not (enabled or scanned) or not c.files_scanned:

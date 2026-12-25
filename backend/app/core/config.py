@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     max_file_size_kb: int = 500
     max_file_tokens: int = 8000
 
+    # A fix plan asks the AI about this many problems per request, worst first.
+    # Problems beyond the last request keep Clarix's built-in advice.
+    plan_tasks_per_request: int = Field(default=8, ge=1)
+    plan_max_requests: int = Field(default=5, ge=1)
+
     # How many files are sent to the AI at the same time.
     ai_concurrency: int = Field(default=4, ge=1)
 

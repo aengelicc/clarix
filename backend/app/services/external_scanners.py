@@ -78,7 +78,7 @@ class _Cancelled(Exception):
 @dataclass
 class Result:
     issues: list[Issue] = field(default_factory=list)
-    unreadable: int = 0  # files the scanner could not parse
+    unread: list[str] = field(default_factory=list)  # files the scanner could not parse
 
 
 @dataclass(frozen=True)
@@ -130,7 +130,7 @@ _BANDIT_WEAKNESS = {"B102": "code-injection", "B201": "debug-mode", "B506": "des
 
 
 def _parse_bandit(data: Any, code: Path) -> Result:
-    result = Result(unreadable=len(data.get("errors", [])))
+    result = Result(unread=[_relative(e["filename"], code) for e in data.get("errors", [])])
     for r in data["results"]:
         cwe = (r.get("issue_cwe") or {}).get("id")
         weakness = _BANDIT_WEAKNESS.get(r["test_id"]) or weaknesses.from_cwe(cwe)
@@ -155,7 +155,7 @@ def _parse_njsscan(data: Any, code: Path) -> Result:
     unreadable = {e["path"] for e in errors if isinstance(e, dict) and e.get("level") == "warn" and e.get("path")}
     if any(not isinstance(e, dict) or e.get("path") not in unreadable for e in errors):
         raise ScannerError("it reported an error")
-    result = Result(unreadable=len(unreadable))
+    result = Result(unread=[_relative(p, code) for p in sorted(unreadable)])
     for section in ("nodejs", "templates"):
         for rule, found in data.get(section, {}).items():
             meta = found["metadata"]
@@ -274,7 +274,7 @@ def _parse_checkov(data: Any, code: Path) -> Result:
         found = report.get("results")
         if not found:
             continue  # nothing to check
-        result.unreadable += report["summary"].get("parsing_errors", 0)
+        result.unread += [_relative(p, code) for p in found.get("parsing_errors", [])]
         # "Skipped" ones were silenced by a comment in the scanned file.
         for c in [*found.get("failed_checks", []), *found.get("skipped_checks", [])]:
             result.issues.append(_issue(
@@ -441,6 +441,13 @@ def _execute(command: list[str], work: Path, timeout: float, cancel: threading.E
                 _kill(process)
 
 
+def _version(command: list[str], work: Path, timeout: float, cancel: threading.Event | None) -> str:
+    """The version that ran, as evidence for an auditor. Empty when the scanner does not say."""
+    _execute([*command, "--version"], work, min(timeout, 60), cancel)
+    found = re.search(r"\d+\.\d+(\.\d+)?", (work / "log.txt").read_text(encoding="utf-8", errors="replace"))
+    return found[0] if found else ""
+
+
 def _run_one(scanner: Scanner, files: list[str], code: Path, work: Path, timeout: float,
              cancel: threading.Event | None) -> tuple[ScannerRun, list[Issue]]:
     run = ScannerRun(id=scanner.id, name=scanner.name, status="completed")
@@ -454,6 +461,7 @@ def _run_one(scanner: Scanner, files: list[str], code: Path, work: Path, timeout
     work.mkdir()
     report = work / ("results_json.json" if scanner.id == "checkov" else "report.json")
     try:
+        run.version = _version(command, work, timeout, cancel)
         code_returned = _execute([*command, *scanner.arguments(code, report)], work, timeout, cancel)
         if code_returned not in scanner.ok_codes:
             raise ScannerError(f"exit code {code_returned}")
@@ -473,9 +481,10 @@ def _run_one(scanner: Scanner, files: list[str], code: Path, work: Path, timeout
         run.status, run.detail = "failed", "its report could not be read"
     else:
         run.findings = len(result.issues)
-        if result.unreadable:
+        if result.unread:
             run.status = "partial"
-            run.detail = f"{result.unreadable} file{'' if result.unreadable == 1 else 's'} could not be parsed"
+            run.detail = f"{len(result.unread)} file{'' if len(result.unread) == 1 else 's'} could not be parsed"
+            run.unread_files = result.unread
         return run, result.issues
     log = (work / "log.txt").read_text(encoding="utf-8", errors="replace") if (work / "log.txt").exists() else ""
     print(f"[{scanner.id}] {run.detail}: {log[-2000:]}", flush=True)
@@ -486,10 +495,13 @@ def run_scanners(
     repo_path: str, scanners: Sequence[Scanner], *, max_file_size_kb: int, timeout: float,
     exclude: Sequence[str] = (), work_dir: Path | None = None, cancel: threading.Event | None = None,
     on_progress: Callable[[str, int, int], None] | None = None,
-) -> tuple[list[ScannerRun], list[Issue]]:
-    """Run the scanners side by side. A scanner that fails never fails the scan."""
+) -> tuple[list[ScannerRun], list[Issue], set[str]]:
+    """Run the scanners side by side. A scanner that fails never fails the scan.
+
+    Also returns the files that were given to them.
+    """
     if not scanners:
-        return [], []
+        return [], [], set()
     with tempfile.TemporaryDirectory(prefix="clarix_scan_", dir=work_dir, ignore_cleanup_errors=True) as temp:
         base = Path(temp).resolve()
         code = base / "code"
@@ -505,4 +517,4 @@ def run_scanners(
                 if on_progress:
                     on_progress(f"Running scanners: {futures[future].name} is done", done, len(scanners))
     runs = [results[s.id][0] for s in scanners]
-    return runs, [issue for s in scanners for issue in results[s.id][1]]
+    return runs, [issue for s in scanners for issue in results[s.id][1]], set(files)
