@@ -1,3 +1,4 @@
+// Messages to people. This example only collects them, in place of a mail server.
 const queue = [];
 
 export async function sendLink(to, path, token) {

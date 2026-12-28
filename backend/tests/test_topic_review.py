@@ -374,9 +374,11 @@ def test_eval_can_use_two_models(monkeypatch, capsys):
 
 
 def test_the_estimate_is_close_to_what_was_measured():
-    # 2026-12-28, the four samples of that time: 66 requests with about 50,000 tokens cost $0.48 and $0.06.
-    assert 0.4 < estimated_cost("claude-sonnet-5-6", 50_000, 66) < 0.6
-    assert 0.05 < estimated_cost("claude-haiku-5-5", 50_000, 66) < 0.075
+    # 2026-12-28, with all 12 samples. The run with two models stopped at $1.51, before the last three folders.
+    sonnet, haiku = "claude-sonnet-5-6", "claude-haiku-5-5"
+    for models, requests, dollars in (((haiku, None), 211, 0.18), ((sonnet, None), 186, 1.87), ((haiku, sonnet), 200, 1.55)):
+        found = evaluation.estimate(evaluation.SAMPLES, "anthropic", *models)
+        assert found[0] == pytest.approx(requests, rel=0.15) and found[1] == pytest.approx(dollars, rel=0.15)
     assert estimated_cost("claude-sonnet-5-6", 1_000_000, 100) > 5  # full requests get long replies
 
 
