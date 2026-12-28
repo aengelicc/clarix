@@ -41,15 +41,21 @@ def server_deep_model(provider: str) -> str | None:
     return deep if deep and deep != server_model(provider) else None
 
 
-def build_llm(provider: str | None, api_key: str | None, model: str | None = None, max_cost_usd: float | None = None,
-              deep_model: str | None = None) -> LLMClient:
-    """The client for a review of single files. Its `deep` is the client for the rest, and both count toward one limit.
+def choose_models(provider: str, model: str | None, deep_model: str | None) -> tuple[str, str | None]:
+    """The model for single files, and the one for the rest if that is another one.
 
     A model that is named without a `deep_model` does everything.
     """
-    provider = (provider or settings.llm_provider).lower()
     deep_model = deep_model or (None if model else server_deep_model(provider))
     model = model or server_model(provider)
+    return model, deep_model if deep_model != model else None
+
+
+def build_llm(provider: str | None, api_key: str | None, model: str | None = None, max_cost_usd: float | None = None,
+              deep_model: str | None = None) -> LLMClient:
+    """The client for a review of single files. Its `deep` is the client for the rest, and both count toward one limit."""
+    provider = (provider or settings.llm_provider).lower()
+    model, deep_model = choose_models(provider, model, deep_model)
     for name in (model, deep_model):
         if max_cost_usd is not None and name and price(name) is None:
             raise ScanError(f"Clarix does not know the price of {name}, so it cannot keep to a spending limit.")
@@ -58,7 +64,7 @@ def build_llm(provider: str | None, api_key: str | None, model: str | None = Non
         raise ScanError("This needs an AI key. Add one in Analysis Settings on the start page. Static scans work without it.")
     effort = settings.anthropic_file_effort or None if provider == "anthropic" else None
     llm = LLMClient(provider=provider, api_key=api_key, model=model, max_cost_usd=max_cost_usd, effort=effort)
-    if effort or deep_model and deep_model != model:
+    if effort or deep_model:
         llm.deep = LLMClient(provider=provider, api_key=api_key, model=deep_model or model, usage=llm.usage)
     return llm
 

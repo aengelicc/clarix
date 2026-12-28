@@ -72,8 +72,9 @@ export function useScans() {
   }), [run, refresh]);
 
   // Scans the same code again. The new report opens by itself, and the old one is kept.
-  const rescan = useCallback((id, keys) => run(async () => {
-    const scan = await request(`/scans/${id}/rescan`, { method: 'POST', body: JSON.stringify(keys) });
+  // The server refuses a scan with AI unless the options say that the cost is confirmed.
+  const rescan = useCallback((id, options) => run(async () => {
+    const scan = await request(`/scans/${id}/rescan`, { method: 'POST', body: JSON.stringify(options) });
     await refresh();
     setWatchedId(scan.id);
     setReport(null);

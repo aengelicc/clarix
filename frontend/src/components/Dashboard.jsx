@@ -27,7 +27,7 @@ class TabErrorBoundary extends Component {
 }
 import AIReview from './AIReview';
 import CoverageNotice, { ScannerList } from './CoverageNotice';
-import { apiFetch, errorMessage } from '../lib/api';
+import { apiFetch, errorMessage, requestJson } from '../lib/api';
 import { downloadBlob } from '../lib/download';
 import { allIssues, generateMarkdown } from '../lib/markdown';
 import { useMarks } from '../hooks/useMarks';
@@ -37,6 +37,7 @@ import { MarkList } from './FalsePositives';
 import FixPlan from './FixPlan';
 import History from './History';
 import LoadTests from './LoadTests';
+import RescanConfirm from './RescanConfirm';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
 import FileExplorer from './FileExplorer';
@@ -61,6 +62,9 @@ const TABS = [
 
 export default function Dashboard({ report, scanId, scans, config, error, onContinueAI, onRescan, onChanged, onProjectGone, onReset }) {
   const [activeTab, setActiveTab] = useState('overview');
+  const [rescanEstimate, setRescanEstimate] = useState(null); // shown while waiting for a yes
+  const [rescanError, setRescanError] = useState(null);
+  const [checkingRescan, setCheckingRescan] = useState(false);
   const marks = useMarks(scanId);
   const projectId = scans.find((s) => s.id === scanId)?.project_id;
   const aiReviewed = report.coverage?.ai.files_reviewed > 0;
@@ -77,6 +81,21 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
   const elsewhereNote = elsewhere ? `${elsewhere.toLocaleString()} more in tests and docs` : '';
 
   const filename = `clarix_${report.repo_name.replace(/[^\w.-]+/g, '_')}`;
+
+  // A scan without AI is free and starts right away. One with AI shows its cost and asks first.
+  const rescan = async () => {
+    setCheckingRescan(true);
+    setRescanError(null);
+    try {
+      const found = await requestJson(`/scans/${scanId}/rescan`);
+      if (found.uses_ai) setRescanEstimate(found);
+      else await onRescan({});
+    } catch (e) {
+      setRescanError(`Nothing was started, because the cost could not be checked: ${e.message}`);
+    } finally {
+      setCheckingRescan(false);
+    }
+  };
 
   const exportMarkdown = () => {
     const md = generateMarkdown(report);
@@ -120,7 +139,7 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
         </button>
         <div className="flex flex-wrap gap-2">
           {onRescan && (
-            <button onClick={onRescan} className="btn-primary text-sm" title="Scan the same code again and compare">
+            <button onClick={rescan} disabled={checkingRescan} className="btn-primary text-sm" title="Scan the same code again and compare">
               <RefreshCw size={16} />
               Rescan
             </button>
@@ -139,6 +158,11 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
           </button>
         </div>
       </div>
+
+      {rescanError && <p role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{rescanError}</p>}
+      {rescanEstimate && onRescan && (
+        <RescanConfirm estimate={rescanEstimate} onStart={onRescan} onClose={() => setRescanEstimate(null)} />
+      )}
 
       {error && <p role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</p>}
 

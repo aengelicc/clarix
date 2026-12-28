@@ -5,12 +5,12 @@ import { modelKey } from '../lib/models';
 
 const KINDS = { tests: 'test', docs: 'documentation', data: 'JSON and XML' };
 
-function dollars(value) {
+export function dollars(value) {
   if (value == null) return 'cost unknown';
   return value < 0.01 ? 'under $0.01' : `about $${value.toFixed(2)}`;
 }
 
-const count = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
+export const count = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
 
 function acrossFiles(ai) {
   const steps = ai.steps || [];

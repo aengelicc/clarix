@@ -260,7 +260,7 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
                     min={1}
                   />
                 </div>
-                <div>
+                <div className="col-span-2">
                   <label htmlFor="ai-model" className="block text-xs font-medium text-slate-700 mb-1">Model</label>
                   <select
                     id="ai-model"

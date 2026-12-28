@@ -689,12 +689,10 @@ def _run_load(args: argparse.Namespace) -> int:
 def _run_eval(args: argparse.Namespace) -> int:
     from app.core.config import settings
     from app.services import evaluation
-    from app.services.pipeline import ScanError, build_llm, server_deep_model, server_model
+    from app.services.pipeline import ScanError, build_llm, choose_models
     root = Path(args.samples) if args.samples else evaluation.SAMPLES
     provider = settings.llm_provider.lower()
-    deep = args.deep_model or (None if args.model else server_deep_model(provider))
-    model = args.model or server_model(provider)
-    deep = deep if deep != model else None
+    model, deep = choose_models(provider, args.model, args.deep_model)
     try:
         requests, cost = evaluation.estimate(root, provider, model, deep)
     except ValueError as e:

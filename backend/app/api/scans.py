@@ -8,18 +8,36 @@ from app.api.analysis import check_source
 from app.core.auth import is_local_request
 from app.core.config import settings
 from app.core.fp_models import FindingMark, FPMark
-from app.core.models import AIReviewRequest, AnalyzeRequest, PlanRequest, ProjectReport, ResumeRequest, ScanSummary
+from app.core.models import (
+    AIReviewRequest,
+    AnalyzeRequest,
+    PlanRequest,
+    ProjectReport,
+    RescanRequest,
+    ResumeRequest,
+    ScanSummary,
+)
 from app.services import fp_store, history, load_jobs, projects, scans
-from app.services.ai_review import AIModel, AIReviewEstimate, estimate, models
+from app.services.ai_review import AIModel, AIReviewEstimate, RescanEstimate, estimate, estimate_rescan, models
 from app.services.audit_report import build_audit_report
 from app.services.compare import Comparison, compare, findings, load_report
 from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
 from app.services.load_test import LOCAL_HOSTS, LoadTestError, LoadTestRequest, check_hosts, hosts_from_settings
-from app.services.pipeline import ScanError, build_llm, check_request, server_deep_model, server_model
+from app.services.pipeline import (
+    ScanError,
+    build_llm,
+    check_request,
+    choose_models,
+    scan_mode,
+    server_deep_model,
+    server_model,
+)
 
 router = APIRouter()
 
 _NO_LIMIT = 1_000_000  # files
+_ASK_FIRST = ("This scan uses AI, which costs money. Reload the page and press Rescan to see the estimate first. "
+              "With the API, send confirm_cost or without_ai.")
 _BUSY = "This scan is still running. Cancel it first."
 
 
@@ -91,12 +109,37 @@ def _resume(scan_id: str, request: AnalyzeRequest, http_request: Request) -> Sca
 
 
 @router.post("/scans/{scan_id}/rescan", response_model=ScanSummary, status_code=202)
-def rescan(scan_id: str, keys: ResumeRequest, http_request: Request):
-    """Scan the same code again with the same settings, as a new scan. The earlier report is kept."""
+def rescan(scan_id: str, body: RescanRequest, http_request: Request):
+    """Scan the same code again with the same settings, as a new scan. The earlier report is kept.
+
+    A scan with AI is refused without `confirm_cost`, so that nothing is spent by accident.
+    """
     request = scans.get_request(scan_id)
     if not request:
         raise HTTPException(status_code=404, detail="Scan not found.")
-    return start_scan(request.model_copy(update={**keys.model_dump(), "label": None}), http_request)
+    changes: dict[str, str | float | None] = {"api_key": body.api_key, "github_pat": body.github_pat, "label": None}
+    if body.without_ai:
+        changes["analysis_mode"] = "static"
+    elif scan_mode(request) != "static":
+        if not body.confirm_cost:
+            raise HTTPException(status_code=409, detail=_ASK_FIRST)
+        if "max_cost_usd" in body.model_fields_set:
+            changes["max_cost_usd"] = body.max_cost_usd
+    return start_scan(request.model_copy(update=changes), http_request)
+
+
+@router.get("/scans/{scan_id}/rescan", response_model=RescanEstimate)
+def estimate_scanning_again(scan_id: str):
+    """Whether scanning again uses the AI, and what it can cost. Costs nothing."""
+    request = scans.get_request(scan_id)
+    if not request:
+        raise HTTPException(status_code=404, detail="Scan not found.")
+    if scan_mode(request) == "static":
+        return RescanEstimate(uses_ai=False)
+    provider = (request.llm_provider or settings.llm_provider).lower()
+    text = scans.get_report(scan_id)
+    return estimate_rescan(load_report(text) if text else None, request, provider,
+                           *choose_models(provider, request.llm_model, request.llm_deep_model))
 
 
 @router.get("/ai-models", response_model=list[AIModel])
