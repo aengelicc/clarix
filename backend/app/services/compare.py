@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from app.core.models import SEVERITY_ORDER, Issue, ProjectReport, SuppressedFinding
+from app.services.ai_review import describe_models
 from app.services.external_scanners import SCANNERS
 from app.services.file_utils import ADDED_EXTENSIONS, CODE_EXTENSIONS
 from app.services.sarif import all_issues
@@ -225,7 +226,7 @@ def _settings_notes(earlier: ProjectReport, later: ProjectReport) -> list[str]:
     notes = []
     if earlier.metadata.get("analysis_mode") != later.metadata.get("analysis_mode"):
         notes.append("The two scans used different analysis modes.")
-    elif earlier.metadata.get("llm_model") != later.metadata.get("llm_model"):
+    elif describe_models(earlier.metadata) != describe_models(later.metadata):
         notes.append("The two scans used different AI models.")
     if earlier.metadata.get("rules_version") != later.metadata.get("rules_version"):
         notes.append("Clarix's rules changed between the two scans, so some findings can be new or gone without a change in the code.")

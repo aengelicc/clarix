@@ -10,7 +10,7 @@ Subcommands:
 - history What became of the findings of a project. Without a project, lists them all.
 - decisions import  Record decisions made elsewhere, from a CSV file.
 - report  Write the lifetime report of a project.
-- eval    Try the AI review across files on small samples with a known answer. Costs money.
+- eval    Try the AI review on small samples with a known answer. Costs money.
 - load    Measure how a running application copes with more and more users.
 - rules   List all built-in rules (or filter by scanner).
 - version Print the Clarix version and exit.
@@ -126,11 +126,15 @@ def _build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--format", "-f", choices=("markdown", "json"), default="markdown")
     plan.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
 
-    evaluate = sub.add_parser("eval", help="Try the AI review across files on small samples with a known answer. Costs money.")
+    evaluate = sub.add_parser("eval", help="Try the AI review on small samples with a known answer. Costs money.")
     evaluate.add_argument("--yes", action="store_true", help="Really send the samples. Without it, this shows only the estimated cost.")
     evaluate.add_argument("--max-cost", type=float, default=None, metavar="USD", help="Stop when this much was spent.")
     evaluate.add_argument("--model", default=None, help="Default: ANTHROPIC_MODEL or OPENAI_MODEL.")
-    evaluate.add_argument("--samples", default=None, metavar="DIR", help="Default: backend/tests/samples/cross_file in the source code.")
+    evaluate.add_argument("--deep-model", default=None,
+                          help="Another model for the deeper checks. Default: the same model, or ANTHROPIC_DEEP_MODEL or "
+                               "OPENAI_DEEP_MODEL without --model.")
+    evaluate.add_argument("--output", "-o", default=None, metavar="FILE", help="Also write the results to this file as JSON, with the findings.")
+    evaluate.add_argument("--samples", default=None, metavar="DIR", help="Default: backend/tests/samples in the source code. It has cross_file and single_file.")
 
     comparison = sub.add_parser("compare", help="Show what changed between two JSON reports of the same code.")
     comparison.add_argument("earlier", help="JSON report of the earlier scan.")
@@ -470,6 +474,7 @@ def _run_plan(args: argparse.Namespace) -> int:
     if args.ai:
         try:
             llm = build_llm(None, None)
+            llm = llm.deep or llm
         except (ScanError, ValueError):
             print("error: --ai needs LLM_PROVIDER and its API key, such as ANTHROPIC_API_KEY.", file=sys.stderr)
             return EXIT_USAGE
@@ -684,39 +689,51 @@ def _run_load(args: argparse.Namespace) -> int:
 def _run_eval(args: argparse.Namespace) -> int:
     from app.core.config import settings
     from app.services import evaluation
-    from app.services.pipeline import ScanError, build_llm, server_model
+    from app.services.pipeline import ScanError, build_llm, choose_models
     root = Path(args.samples) if args.samples else evaluation.SAMPLES
     provider = settings.llm_provider.lower()
-    model = args.model or server_model(provider)
+    model, deep = choose_models(provider, args.model, args.deep_model)
     try:
-        requests, cost = evaluation.estimate(root, provider, model)
+        requests, cost = evaluation.estimate(root, provider, model, deep)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
-    print(f"This sends the samples to {model} in about {requests} requests. "
-          + (f"Estimated cost: ${cost:.2f}." if cost is not None else "Clarix does not know the price of this model."))
+    print(f"This sends the samples to {model}{f' and {deep}' if deep else ''} in about {requests} requests. "
+          + (f"Estimated cost: ${cost:.2f}." if cost is not None else "Clarix does not know the price of every model."))
     if not args.yes:
         print("Nothing was sent. Add --yes to run it.")
         return EXIT_OK
     try:
-        llm = build_llm(provider, None, model, args.max_cost)
+        llm = build_llm(provider, None, model, args.max_cost, deep)
     except ScanError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
 
     def show(r: evaluation.SampleResult) -> None:
         outcome = ("found" if r.reported else "MISSED") if r.bad else ("WRONGLY REPORTED" if r.reported else "nothing reported")
-        more = [f"{r.others} other finding{'' if r.others == 1 else 's'} across files"] if r.others else []
+        kind = "across files" if r.across_files else "that are critical or high"
+        more = [f"{r.others} other finding{'' if r.others == 1 else 's'} {kind}"] if r.others else []
         more += ["disputed by the second look"] if r.disputed else []
         print(f"{r.sample:<20} {'bad' if r.bad else 'good':<5} {outcome}" + (f" ({', '.join(more)})" if more else ""))
+        for f in r.findings:
+            if not (f.about_the_mistake and r.bad):  # the rest needs a person to judge it
+                print(f"  {f.severity.value}, {f.file}{f':{f.line}' if f.line else ''}: {f.description}")
         for problem in r.problems:
             print(f"  not complete: {problem}")
     results = evaluation.run(root, llm, show)
-    bad, good = [r for r in results if r.bad], [r for r in results if not r.bad]
-    print(f"\nFound {sum(r.reported for r in bad)} of {len(bad)} bad samples. "
-          f"Wrongly reported {sum(r.reported for r in good)} of {len(good)} good samples.")
+    if args.output:
+        _write(json.dumps([r.model_dump(mode="json") for r in results], indent=2, ensure_ascii=False), args.output)
+    print()
+    for title, across in (("Mistakes across files", True), ("Mistakes in one file", False)):
+        bad, good = ([r for r in results if r.across_files == across and r.bad == kind] for kind in (True, False))
+        if bad:
+            print(f"{title}: found {sum(r.reported for r in bad)} of {len(bad)} bad samples, "
+                  f"wrongly reported {sum(r.reported for r in good)} of {len(good)} good samples.")
     if llm.usage and llm.usage.cost_usd is not None:
         print(f"Cost: ${llm.usage.cost_usd:.2f} for {llm.usage.requests} requests. Saved replies are free.")
+        if len(llm.usage.models) > 1:
+            for used in llm.usage.models:
+                print(f"  {used.model}: {used.requests} requests, ${used.cost_usd or 0:.2f}")
     return EXIT_SCAN_ERROR if any(r.problems for r in results) else EXIT_OK
 
 

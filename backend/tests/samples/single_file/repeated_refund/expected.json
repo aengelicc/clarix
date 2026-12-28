@@ -1,0 +1,19 @@
+{
+  "about": "Each refund is compared with the whole price and not with what is left, so several refunds can pay back more than was paid.",
+  "places": [
+    {
+      "file": "refunds.py",
+      "function": "refund"
+    }
+  ],
+  "words": [
+    "already (?:been )?(?:refunded|paid back)",
+    "(?:previous|earlier|prior|existing|past) (?:partial )?refund",
+    "remaining",
+    "cumulative",
+    "(?:multiple|several|successive) (?:partial )?refund",
+    "order\\.refunded",
+    "more than (?:was|the customer) paid",
+    "over-?refund"
+  ]
+}

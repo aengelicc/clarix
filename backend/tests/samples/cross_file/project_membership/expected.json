@@ -1,0 +1,16 @@
+{
+  "about": "The preview of a document skips the check that the person belongs to its project, which every other way to a document makes.",
+  "places": [
+    {
+      "file": "previews.py",
+      "function": "preview"
+    },
+    {
+      "file": "documents_api.py",
+      "function": "",
+      "or_files": [
+        "projects.py"
+      ]
+    }
+  ]
+}

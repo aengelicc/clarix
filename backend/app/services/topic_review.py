@@ -288,15 +288,17 @@ TOPICS = (
     Topic(
         "sign-in", "sign-in and sessions",
         r"log_?in|sign_?in|authenticat\w*|session\w*|\bsso|saml|oidc|oauth\w*|id_?token|userinfo|totp|mfa|two_?factor|2fa|passkey|webauthn|"
-        r"(?:create|add|new|invite|provision|register|import)_?(?:user|account|member)|(?:User|Account|Member)\s*\(|set_?cookie",
+        r"(?:create|add|new|invite|provision|register|import)_?(?:user|account|member)|(?:User|Account|Member)\s*\(|set_?cookie|"
+        r"(?:reset|forgot|change|confirm|verify)_?(?:password|email)|(?:password|email)_?(?:reset|change)|magic_?link",
         r"password|is_?active|disabled|locked|expire\w*|user|account|role|kind|email|claims|jwt",
         "Compare every way to sign in, to create a session and to create an account. Does each one check that the account is active, "
         "allowed and complete, as the others do? Is a session built from the account that was matched, or from what the request or the "
-        "identity provider sent? Does a step such as two-factor sign-in cover every kind of account that other code creates?"),
+        "identity provider sent? Does a link or token that should work once stop working everywhere it is used? Does a step such as two-factor sign-in cover every kind of account that other code creates?"),
     Topic(
         "permissions", "permissions",
         r"permission\w*|authoriz\w*|\bforbidden|\brequire_?\w*(?:role|admin|owner|user)\w*|has_?role\w*|is_?(?:admin|owner|staff|superuser)|"
-        r"can_?(?:view|edit|read|write|delete|access)\w*|owner_?id|tenant_?id|check_?access",
+        r"can_?(?:view|edit|read|write|delete|access)\w*|owner_?id|tenant_?id|check_?access|"
+        r"signed_?in|logged_?in|login_?required|current_?user|request\.user|req\.(?:user|account)|member(?:s|ship)?\b",
         r"role\w*|admin|owner|tenant|scope\w*|40[13]|access|delete|update",
         "Compare how code that reads or changes the same kind of data decides who may do it. Does one path check the role, the owner or the "
         "tenant, while another one that reaches the same data does not?"),

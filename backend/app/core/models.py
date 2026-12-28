@@ -136,6 +136,15 @@ class OldFindingAnswer(BaseModel):
     line: int | None = None
 
 
+class AIModelUsage(BaseModel):
+    """What one model of a scan used."""
+    model: str
+    requests: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None  # None when Clarix does not know the price of the model
+
+
 class AICoverage(BaseModel):
     requested: bool = False
     files_wanted: int = 0  # that this review is about
@@ -153,7 +162,8 @@ class AICoverage(BaseModel):
     requests: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
-    cost_usd: float | None = None  # None when Clarix does not know the price of the model
+    cost_usd: float | None = None  # None when Clarix does not know the price of a model
+    models: list[AIModelUsage] = Field(default_factory=list)  # the same, for each model
 
 
 class ScannerRun(BaseModel):
@@ -333,7 +343,9 @@ class AnalyzeRequest(BaseModel):
     github_pat: str | None = None
     llm_provider: str | None = None  # "openai" or "anthropic"
     api_key: str | None = None       # overrides server-side env var for this request
-    llm_model: str | None = None     # overrides the server's model
+    # These override the server's models. `llm_model` alone is used for everything.
+    llm_model: str | None = None
+    llm_deep_model: str | None = None  # for what needs more than one file, and the second look
     # Stop sending files to the AI once this scan has cost this much, in US dollars.
     max_cost_usd: float | None = Field(None, gt=0)
     # "app" leaves tests, documentation and data files out of the AI review.
@@ -368,6 +380,7 @@ class AIReviewRequest(ResumeRequest):
     """Review the application code that has no AI review yet."""
     llm_provider: Literal["anthropic", "openai"]
     llm_model: str | None = None
+    llm_deep_model: str | None = None
     max_cost_usd: float | None = Field(None, gt=0)
 
 

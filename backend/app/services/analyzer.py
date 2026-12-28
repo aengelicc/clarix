@@ -130,6 +130,8 @@ class CodeAnalyzer:
         self.ai_scope = ai_scope
         self.project = project
         self.llm = llm_client
+        # What needs more than one file can have a stronger model of its own.
+        self.deep_llm = getattr(llm_client, "deep", None) or llm_client
         self.max_file_tokens = max_file_tokens
         self.max_ai_files = max_ai_files
         self.max_ai_file_size_kb = max_ai_file_size_kb
@@ -262,6 +264,7 @@ class CodeAnalyzer:
             if usage:
                 coverage.ai.requests, coverage.ai.cost_usd = usage.requests, usage.cost_usd
                 coverage.ai.input_tokens, coverage.ai.output_tokens = usage.input_tokens, usage.output_tokens
+                coverage.ai.models = [m for m in usage.models if m.requests]
         # Tests and documentation often hold insecure code on purpose.
         app_issues = [i for i in all_issues if i.area == "app"]
         score = risk_score(app_issues)
@@ -324,6 +327,9 @@ class CodeAnalyzer:
                 "total_issues_found": len(all_issues),
                 "llm_provider": self.llm.provider if self.llm else "none",
                 "llm_model": self.llm.model if self.llm else "static-only",
+                "llm_deep_model": self.deep_llm.model if self.deep_llm and self.llm and mode == "per_file"
+                and self.deep_llm.model != self.llm.model else None,
+                "llm_file_effort": getattr(self.llm, "effort", None),
                 "analysis_mode": mode,
                 "ai_prompt": ai_review.PROMPT_VERSION if mode == "per_file" else None,
                 "frameworks": self.frameworks,
@@ -464,9 +470,9 @@ class CodeAnalyzer:
         """What needs more than one file. See `topic_review`. The files that were reviewed stay those of the review before."""
         if not self.cross_file_review or not any(fa.ai_status == "reviewed" for fa in file_analyses):
             return None, design
-        assert self.llm is not None
+        assert self.deep_llm is not None
         reviewer = topic_review.Reviewer(
-            self.llm, code, coverage.ai, concurrency=self.ai_concurrency, on_progress=on_progress, describe_error=describe_ai_error,
+            self.deep_llm, code, coverage.ai, concurrency=self.ai_concurrency, on_progress=on_progress, describe_error=describe_ai_error,
             cancelled=lambda: bool(self.cancel_event and self.cancel_event.is_set()))
         by_path = {Path(fa.file_path).as_posix(): fa for fa in file_analyses}
 
@@ -608,7 +614,7 @@ class CodeAnalyzer:
                 fa.ai_status, fa.skip_reason = "failed", problem
 
     def _synthesize(self, file_analyses, all_issues, coverage, on_progress, total, code_map, design=None) -> dict:
-        assert self.llm is not None
+        assert self.deep_llm is not None
         reviewed = [fa for fa in file_analyses if fa.ai_status == "reviewed"]
         if not reviewed:
             return {}
@@ -639,7 +645,7 @@ class CodeAnalyzer:
                 known += (f"\n\nThe design was reviewed separately, so do not report problems with the structure again. The verdict: "
                           f"{design.verdict}\nFindings:{titles or ' none'}")
             structure = {"structure": known} if known else {}
-            result = self.llm.synthesize_project(
+            result = self.deep_llm.synthesize_project(
                 file_summaries, representative, frameworks=self.frameworks, **structure,
             )
             problem = "AI reply was unreadable"

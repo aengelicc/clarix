@@ -30,7 +30,7 @@ export default function RescanConfirm({ estimate, onStart, onClose }) {
           : `This rescan uses AI: ${dollars(estimate.cost_usd)} if everything is sent again`}
       </h3>
       <p className="text-sm text-slate-600">
-        It uses the settings of this scan, with {estimate.model} from {provider}
+        It uses the settings of this scan, with {estimate.model}{estimate.deep_model && ` and ${estimate.deep_model}`} from {provider}
         {estimate.files != null && `, for ${count(estimate.files, 'file')} in about ${count(estimate.requests, 'request')}`}.{' '}
         {estimate.saved_replies
           ? 'Code that has not changed is mostly not paid for again, so it can cost less.'
@@ -57,7 +57,7 @@ export default function RescanConfirm({ estimate, onStart, onClose }) {
         <button type="button" onClick={onClose} disabled={starting} className="btn-secondary text-sm">Cancel</button>
       </form>
       <p className="text-xs text-slate-500">
-        {!estimate.price_known && 'Clarix does not know the price of this model, so it cannot keep to a spending limit. '}
+        {!estimate.price_known && 'Clarix does not know the price of every model, so it cannot keep to a spending limit. '}
         {estimate.price_known && limit === '' && <strong className="text-amber-700">Without a limit, the scan runs until it is done. </strong>}
         {limit !== '' && 'At the limit, the scan stops asking the AI. Requests that are already running still finish, so it can end slightly above. '}
         Without AI, findings that only the AI reported stay open, because nothing looks for them again.

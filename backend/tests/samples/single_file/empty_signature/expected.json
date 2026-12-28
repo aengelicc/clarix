@@ -1,0 +1,18 @@
+{
+  "about": "A message without any signature passes, because every() is true for an empty list.",
+  "places": [
+    {
+      "file": "webhook.js",
+      "function": "isSigned"
+    }
+  ],
+  "words": [
+    "every\\b",
+    "empty",
+    "no (?:v1 )?signature",
+    "without (?:a|any|v1) ?signature",
+    "missing signature",
+    "vacuous",
+    "zero signatures"
+  ]
+}

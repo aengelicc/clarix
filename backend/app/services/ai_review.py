@@ -12,7 +12,15 @@ from pydantic import BaseModel
 
 from app.core.areas import left_out_of_ai
 from app.core.config import settings
-from app.core.models import SEVERITY_ORDER, AnalyzeRequest, Category, FileAnalysis, ProjectReport, Severity
+from app.core.models import (
+    SEVERITY_ORDER,
+    AIModelUsage,
+    AnalyzeRequest,
+    Category,
+    FileAnalysis,
+    ProjectReport,
+    Severity,
+)
 
 # Change this with the review prompt. Saved replies to another prompt are not used.
 PROMPT_VERSION = 3
@@ -44,12 +52,15 @@ MODELS = {
                   "claude-opus-5-6": "Claude Opus 5.6"},
     "openai": {},
 }
+# A cheap model for the files one by one, which is most of the text, and a stronger
+# one for what needs more than one file.
+MIXES = {"anthropic": [("claude-haiku-5-5", "claude-sonnet-5-6")], "openai": []}
 
 # For estimates. Models from Claude 4.7 on count about 30% more tokens for the
 # same text, and think before they answer, which is billed as output.
 _PROMPT_TOKENS = 1000
 _LINE_NUMBERS_AND_CODE = 1.4  # tokens for each token that estimate_tokens() counts
-_REPLY_TOKENS = 2000
+_REPLY_TOKENS = (250, 0.15, 2000)  # at least, for each token of the prompt, and at most
 _TOPICS = 12  # see topic_review.ALL_TOPICS and design_review
 _SECOND_LOOK_TOKENS = 6000  # of code, more or less
 BUNDLE_TOKENS = 150_000  # of code in the one request of bundle mode, which leaves room for the prompt and the reply
@@ -77,33 +88,82 @@ def cost(model: str, input_tokens: float, output_tokens: float) -> float | None:
     return (input_tokens * prices[0] + output_tokens * prices[1]) / 1e6 if prices else None
 
 
+def _reply_tokens(model: str, tokens: float, requests: int) -> float:
+    """For one reply, on average. A short file gets a short reply.
+
+    Fits the two runs that were measured, both with prompts of 760 tokens on average:
+    530 tokens a reply with Claude Sonnet 5.6, and 1,600 with Claude Haiku 5.5, which thought longer.
+    """
+    least, share, most = _REPLY_TOKENS
+    reply = min(least + share * tokens / max(requests, 1), most) * (1.5 if _is_new(model) else 1)
+    return reply + (1100 if model.startswith("claude-haiku-5") else 0)
+
+
 def estimated_cost(model: str, tokens: float, requests: int) -> float | None:
     """For requests that estimate_tokens() counted `tokens` for."""
-    factor, reply = (1.3, 1.5) if _is_new(model) else (1, 1)
-    return cost(model, tokens * factor, requests * _REPLY_TOKENS * reply)
+    return cost(model, tokens * (1.3 if _is_new(model) else 1), requests * _reply_tokens(model, tokens, requests))
+
+
+def describe_models(metadata: dict[str, Any]) -> str:
+    """The models of a report in words."""
+    files, deep = str(metadata.get("llm_model")), metadata.get("llm_deep_model")
+    if effort := metadata.get("llm_file_effort"):
+        files += f" ({effort} effort)"
+    return f"{files} for single files and {deep} for the deeper checks" if deep else files
 
 
 class Usage:
-    """What one scan has used so far. Replies read back from disk are free and not counted."""
+    """What one scan has used so far, with one or more models. Replies read back from disk are free and not counted."""
 
     def __init__(self, model: str, max_cost_usd: float | None = None):
-        self.model, self.max_cost_usd = model, max_cost_usd
-        self.requests = self.input_tokens = self.output_tokens = 0
+        self.max_cost_usd = max_cost_usd
+        self._first = model
+        self._by_model = {model: AIModelUsage(model=model)}
         self._lock = threading.Lock()
 
-    def add(self, input_tokens: int, output_tokens: int) -> None:
+    def add(self, input_tokens: int, output_tokens: int, model: str | None = None) -> None:
+        name = model or self._first
         with self._lock:
-            self.requests += 1
-            self.input_tokens += input_tokens
-            self.output_tokens += output_tokens
+            used = self._by_model.setdefault(name, AIModelUsage(model=name))
+            used.requests += 1
+            used.input_tokens += input_tokens
+            used.output_tokens += output_tokens
+
+    @property
+    def models(self) -> list[AIModelUsage]:
+        with self._lock:
+            return [u.model_copy(update={"cost_usd": cost(u.model, u.input_tokens, u.output_tokens)}) for u in self._by_model.values()]
+
+    @property
+    def requests(self) -> int:
+        return sum(u.requests for u in self.models)
+
+    @property
+    def input_tokens(self) -> int:
+        return sum(u.input_tokens for u in self.models)
+
+    @property
+    def output_tokens(self) -> int:
+        return sum(u.output_tokens for u in self.models)
 
     @property
     def cost_usd(self) -> float | None:
-        return cost(self.model, self.input_tokens, self.output_tokens)
+        """None when the price of one of the models is not known."""
+        return add_costs(u.cost_usd for u in self.models)
 
     def check_limit(self) -> None:
         if self.max_cost_usd is not None and (self.cost_usd or 0) >= self.max_cost_usd:
             raise SpendingLimitReached
+
+
+def add_costs(costs: Iterable[float | None]) -> float | None:
+    """None when one of them is not known."""
+    total = 0.0
+    for c in costs:
+        if c is None:
+            return None
+        total += c
+    return total
 
 
 def split(content: str, max_tokens: int) -> list[tuple[int, str]]:
@@ -156,19 +216,32 @@ def wanted(files: Iterable[FileAnalysis], everything: bool = False) -> list[File
 
 
 class AIModel(BaseModel):
+    """One model for the whole AI review, or two that share the work."""
     provider: str
     model: str
+    deep_model: str | None = None  # for what needs more than one file, when that is another model
     label: str
     price_known: bool = True  # without a price there is no cost estimate and no spending limit
 
 
-def models(provider: str, default: str) -> list[AIModel]:
-    names = {default: default, **MODELS.get(provider, {})}
-    return [AIModel(provider=provider, model=m, label=label, price_known=price(m) is not None) for m, label in names.items()]
+def models(provider: str, default: str, default_deep: str | None = None) -> list[AIModel]:
+    """What there is to choose from, starting with the server's own."""
+    names = MODELS.get(provider, {})
+
+    def label(model: str, deep: str | None) -> str:
+        name = names.get(model, model)
+        return f"{name}, with {names.get(deep, deep)} for the deeper checks" if deep else name
+    own = (default, default_deep if default_deep != default else None)
+    pairs: list[tuple[str, str | None]] = [own, *MIXES.get(provider, []), *((m, None) for m in names)]
+    if own[1]:
+        pairs.append((default, None))
+    return [AIModel(provider=provider, model=m, deep_model=deep, label=label(m, deep),
+                    price_known=price(m) is not None and (deep is None or price(deep) is not None))
+            for m, deep in dict.fromkeys(pairs)]
 
 
 class AIReviewOption(AIModel):
-    current: bool = False  # the model of this report, whose replies are reused
+    current: bool = False  # what this report was made with, so that its replies are reused
     files: int
     requests: int
     input_tokens: int
@@ -208,6 +281,7 @@ class RescanEstimate(BaseModel):
     uses_ai: bool
     provider: str = ""
     model: str = ""
+    deep_model: str | None = None  # for what needs more than one file, when that is another model
     max_cost_usd: float | None = None  # the limit of the earlier scan
     price_known: bool = False
     saved_replies: bool = False  # code that has not changed is not paid for again
@@ -222,13 +296,19 @@ def _replies_kept(report: ProjectReport) -> bool:
         datetime.now(UTC) - timedelta(seconds=settings.llm_cache_ttl_seconds) < _date(report.generated_at))
 
 
-def estimate_rescan(report: ProjectReport | None, request: AnalyzeRequest, provider: str, model: str) -> RescanEstimate:
+def estimate_rescan(report: ProjectReport | None, request: AnalyzeRequest, provider: str, model: str,
+                    deep_model: str | None = None) -> RescanEstimate:
     """For a scan with AI. Counts from the earlier report, as if no reply could be reused."""
-    found = RescanEstimate(uses_ai=True, provider=provider, model=model, max_cost_usd=request.max_cost_usd,
-                           price_known=price(model) is not None)
+    # A spending limit needs the price of both, also in bundle mode, where the first one does everything.
+    known = price(model) is not None and (not deep_model or price(deep_model) is not None)
+    if deep_model == model or request.analysis_mode == "bundle":
+        deep_model = None
+    found = RescanEstimate(uses_ai=True, provider=provider, model=model, deep_model=deep_model,
+                           max_cost_usd=request.max_cost_usd, price_known=known)
     if report is None:
         return found
     found.saved_replies = (_replies_kept(report) and report.metadata.get("llm_model") == model
+                           and report.metadata.get("llm_deep_model") == deep_model
                            and report.metadata.get("ai_prompt") == (None if request.analysis_mode == "bundle" else PROMPT_VERSION))
     everything = request.ai_scope == "all"
     max_kb, max_files = request.max_file_size_kb or settings.max_file_size_kb, request.max_files or settings.max_files
@@ -243,14 +323,17 @@ def estimate_rescan(report: ProjectReport | None, request: AnalyzeRequest, provi
         "file_analyses": [fa.model_copy(update={"issues": [i.model_copy(update={"second_look": None}) for i in fa.issues]})
                           for fa in report.file_analyses],
     })
-    option = estimate(as_new, provider, model, everything=everything, max_kb=max_kb, max_files=max_files).options[0]
+    option = estimate(as_new, provider, model, deep_model, everything=everything, max_kb=max_kb, max_files=max_files).options[0]
     found.files, found.requests, found.cost_usd = option.files, option.requests, option.cost_usd
     return found
 
 
-def estimate(report: ProjectReport, provider: str, default_model: str, *, everything: bool = False,
+def estimate(report: ProjectReport, provider: str, default_model: str, default_deep: str | None = None, *, everything: bool = False,
              max_kb: int | None = None, max_files: int | None = None) -> AIReviewEstimate:
-    """`everything` adds tests, documentation and data. `max_files` limits the files that are read one by one."""
+    """The first option is the setup that is given, and each cost is for all the models of an option.
+
+    `everything` adds tests, documentation and data. `max_files` limits the files that are read one by one.
+    """
     analyzed = [fa for fa in report.file_analyses if fa.analyzed]
     app = wanted(analyzed, everything)
     readable = [fa for fa in app if not _too_large(fa, max_kb or settings.max_file_size_kb)]
@@ -258,25 +341,32 @@ def estimate(report: ProjectReport, provider: str, default_model: str, *, everyt
     reusable = _replies_kept(report) and report.metadata.get("ai_prompt") == PROMPT_VERSION
 
     left, topics, looks = _across_files(report, readable)
+    used = {u.model: u for u in ai.models} if ai else {}
+    ran, ran_deep = report.metadata.get("llm_model"), report.metadata.get("llm_deep_model") or report.metadata.get("llm_model")
+    if ai and not used and ran:  # a report from before two models could share the work
+        used[ran] = AIModelUsage(model=ran, requests=ai.requests, output_tokens=ai.output_tokens)
+
+    def part(model: str, tokens: float, requests: int) -> tuple[int, float, float]:
+        """(requests, input tokens, output tokens) for one of the models."""
+        measured = used.get(model)
+        reply = measured.output_tokens / measured.requests if measured and measured.requests >= 10 else _reply_tokens(model, tokens, requests)
+        return requests, tokens * (1.3 if _is_new(model) else 1), requests * reply
+
+    each = _PROMPT_TOKENS + (settings.cross_file_context_max_tokens if settings.cross_file_context_enabled else 0)
     options = []
-    for choice in models(provider, default_model):
-        model = choice.model
-        current = reusable and report.metadata.get("llm_model") == model
-        rest = [fa for fa in readable if not (current and fa.ai_status == "reviewed")][:max_files]
+    for choice in models(provider, default_model, default_deep):
+        deep = choice.deep_model or choice.model
+        same_files = reusable and ran == choice.model
+        current = same_files and ran_deep == deep  # other findings in the files lead to other questions about them
+        rest = [fa for fa in readable if not (same_files and fa.ai_status == "reviewed")][:max_files]
         requests = sum(-(-fa.token_count // settings.max_file_tokens) for fa in rest)
-        factor = 1.3 if _is_new(model) else 1
-        reply = _REPLY_TOKENS * (1.5 if _is_new(model) else 1)
-        if ai and ai.requests >= 10 and report.metadata.get("llm_model") == model:
-            reply = ai.output_tokens / ai.requests  # measured
-        each = _PROMPT_TOKENS + (settings.cross_file_context_max_tokens if settings.cross_file_context_enabled else 0)
-        sent = factor * (sum(fa.token_count for fa in rest) * _LINE_NUMBERS_AND_CODE + requests * each)
-        # Another model starts over.
         across = [*topics, *looks] if current else [*topics, *looks] or [settings.topic_review_tokens] * _TOPICS
-        sent += factor * sum(tokens + _PROMPT_TOKENS for tokens in across)
-        requests += len(across)
+        parts = [(choice.model, *part(choice.model, sum(fa.token_count for fa in rest) * _LINE_NUMBERS_AND_CODE + requests * each, requests)),
+                 (deep, *part(deep, sum(tokens + _PROMPT_TOKENS for tokens in across), len(across)))]
         options.append(AIReviewOption(
-            **choice.model_dump(), current=current, files=len(rest), requests=requests,
-            input_tokens=round(sent), output_tokens=round(requests * reply), cost_usd=cost(model, sent, requests * reply),
+            **choice.model_dump(), current=current, files=len(rest), requests=sum(p[1] for p in parts),
+            input_tokens=round(sum(p[2] for p in parts)), output_tokens=round(sum(p[3] for p in parts)),
+            cost_usd=add_costs(cost(m, sent, received) for m, _, sent, received in parts),
         ))
     return AIReviewEstimate(
         files=len(readable), files_reviewed=sum(fa.ai_status == "reviewed" for fa in readable),

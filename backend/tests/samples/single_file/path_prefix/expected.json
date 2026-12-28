@@ -1,0 +1,18 @@
+{
+  "about": "The check that a file is inside the folder compares the start of the text, so a folder next to it whose name has the same prefix passes.",
+  "places": [
+    {
+      "file": "uploads.py",
+      "function": "open_upload"
+    }
+  ],
+  "words": [
+    "prefix",
+    "starts_?with",
+    "sibling",
+    "travers",
+    "outside",
+    "another customer",
+    "other customer"
+  ]
+}

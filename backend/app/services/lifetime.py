@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.core.models import SEVERITY_ORDER, Category, Issue, ScanCoverage
 from app.services import database, history
+from app.services.ai_review import describe_models
 from app.services.compare import AI_SAYS_GONE, path_of
 from app.services.history import DECIDED, Finding, HistoryError, by_severity, state_on
 
@@ -271,7 +272,7 @@ def _describe_scan(row, reports: set[str]) -> ScanInHistory:
         id=row["id"], scan_id=row["scan_id"], has_report=row["scan_id"] in reports, at=row["at"], label=row["label"],
         commit=row["commit_sha"], branch=row["branch"], uncommitted=bool(row["uncommitted"]), open={},
         files_scanned=c.files_scanned, files_found=c.files_found, ai_files=c.ai.files_reviewed,
-        ai_model=m.get("llm_model") if c.ai.requested else None,
+        ai_model=describe_models(m) if c.ai.requested else None,
         scanners=[ScannerVersion(name=s.name, version=s.version, status=s.status) for s in c.scanners],
         rules_enabled=c.rules_enabled, rules_total=c.rules_total, rules_version=m.get("rules_version"),
         clarix_version=m.get("clarix_version"), frameworks=list((m.get("framework_editions") or {}).values()), notes=c.notes,

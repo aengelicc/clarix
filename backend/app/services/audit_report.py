@@ -18,6 +18,7 @@ from app.core.models import (
     SuppressedFinding,
     WebRoute,
 )
+from app.services.ai_review import describe_models
 from app.services.compare import ComparedFinding, Comparison, facts, findings
 from app.services.frameworks import FRAMEWORKS, checklist, get_framework
 from app.services.load_test import LoadTestResult
@@ -276,7 +277,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     details += [
         ("Source files scanned", f"{coverage.files_scanned:,} of {coverage.files_found:,}"),
         ("Clarix", f"{CLARIX_VERSION}, {coverage.rules_enabled} of {coverage.rules_total} rules turned on"),
-        ("AI review", f"{coverage.ai.files_reviewed:,} files, with {escape(str(report.metadata.get('llm_model')))}"
+        ("AI review", f"{coverage.ai.files_reviewed:,} files, with {escape(describe_models(report.metadata))}"
          if coverage.ai.requested else "Not used"),
     ]
     if report_sha256:

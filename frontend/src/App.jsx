@@ -37,6 +37,7 @@ function App() {
     max_files: 100,
     max_file_size_kb: 500,
     llm_model: '',
+    llm_deep_model: '',
     max_cost_usd: '',
     ai_scope: 'app',
     llm_provider: 'anthropic',

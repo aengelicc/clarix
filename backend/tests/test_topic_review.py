@@ -1,4 +1,5 @@
 """The AI review across files, with a stand-in for the AI."""
+import json
 import re
 import time
 
@@ -7,7 +8,7 @@ import pytest
 from app.core.config import Settings, settings
 from app.core.models import AICoverage, AnalyzeRequest, Category, Issue, Place, Severity
 from app.services import evaluation, history, scans, topic_review
-from app.services.ai_review import LIMIT_REACHED, SpendingLimitReached, estimate
+from app.services.ai_review import LIMIT_REACHED, SpendingLimitReached, estimate, estimated_cost
 from app.services.analyzer import CodeAnalyzer
 from app.services.audit_report import build_audit_report
 from app.services.compare import AI_SAYS_GONE, compare
@@ -74,7 +75,8 @@ def _issue(**changes):
                     "recommendation": "fix", "source": "llm", **changes})
 
 
-SAMPLES = {name: (folder, expected) for name, bad, folder, expected in evaluation.samples(evaluation.SAMPLES) if bad}
+SAMPLES = {name: (folder, expected) for name, bad, folder, expected in evaluation.samples(evaluation.SAMPLES) if bad and expected.across_files}
+SINGLE = {name: (folder, expected) for name, bad, folder, expected in evaluation.samples(evaluation.SAMPLES) if bad and not expected.across_files}
 
 
 # --- the right code is compared -------------------------------------------------------------------
@@ -84,6 +86,9 @@ SAMPLES = {name: (folder, expected) for name, bad, folder, expected in evaluatio
     ("inactive_account", "sign-in and sessions", ["def sign_in(", "if not account.active", "def sign_in_with_link("]),
     ("session_identity", "sign-in and sessions", ["start_session(claims)", "def member_for(", 'person["role"]']),
     ("account_kind", "sign-in and sessions", ["MUST_USE_TWO_FACTOR = ", 'kind="contractor"']),
+    ("project_membership", "permissions", ["def preview(", "def read_document(", "def project_for("]),
+    ("revoked_access", "permissions", ["def remove_member(", "def change_role(", "def forget("]),
+    ("reusable_link", "sign-in and sessions", ["function confirmEmail(", "function resetPassword(", "function take("]),
     ("ignored_setting", "safety settings", ["mask_personal_data: bool", "if settings.mask_personal_data", "def nightly_file("]),
 ])
 def test_related_code_is_sent_together(sample, topic, together):
@@ -99,10 +104,10 @@ def test_a_finding_names_both_places(sample, scanners):
     folder, expected = SAMPLES[sample]
 
     def topic(name, user):
-        shown = re.findall(r"^=== (\S+), from line \d+ ===$", user, re.MULTILINE)
+        shown = {file: int(line) for file, line in re.findall(r"^=== (\S+), from line (\d+) ===$", user, re.MULTILINE)}
         if not all(p.file in shown for p in expected.places):
             return []
-        places = [{"file": p.file, "line": _line(folder, p.file, f"def {p.function}(" if p.function else "MUST_USE")} for p in expected.places]
+        places = [{"file": p.file, "line": _line(folder, p.file, f" {p.function}(") if p.function else shown[p.file]} for p in expected.places]
         return [{"severity": "high", "description": expected.about, "recommendation": "Fix it.", "places": places}]
 
     report = _scan(folder, FakeAI(topic), scanners)
@@ -326,7 +331,7 @@ def test_eval_sends_nothing_without_yes(monkeypatch, capsys):
     assert "Estimated cost: $" in out and "Nothing was sent" in out
 
 
-def test_eval_counts_what_was_found(monkeypatch, capsys):
+def test_eval_counts_what_was_found(monkeypatch, capsys, tmp_path):
     folder, expected = SAMPLES["inactive_account"]
 
     def topic(name, user):  # reports the difference in both versions of one sample
@@ -338,8 +343,41 @@ def test_eval_counts_what_was_found(monkeypatch, capsys):
     ai = FakeAI(topic)
     ai.usage = None
     monkeypatch.setattr("app.services.pipeline.build_llm", lambda *a: ai)
-    main(["eval", "--yes"])
-    assert "Found 1 of 4 bad samples. Wrongly reported 1 of 4 good samples." in capsys.readouterr().out
+    main(["eval", "--yes", "-o", str(tmp_path / "eval.json")])
+    out = capsys.readouterr().out
+    assert out.count("  high, link_login.py:") + out.count("  high, password_login.py:") == 1  # the wrong one, to judge
+    [bad, good] = [r for r in json.loads((tmp_path / "eval.json").read_text()) if r["findings"]]
+    assert (bad["bad"], good["bad"]) == (True, False) and good["findings"][0]["description"] == "d"
+    assert "Mistakes across files: found 1 of 7 bad samples, wrongly reported 1 of 7 good samples." in out
+    assert "Mistakes in one file: found 0 of 5 bad samples, wrongly reported 0 of 5 good samples." in out
+
+
+@pytest.mark.parametrize("sample", SINGLE)
+def test_a_mistake_in_one_file_counts_only_when_the_finding_is_about_it(sample):
+    folder, expected = SINGLE[sample]
+    [place] = expected.places
+    line = _line(folder, place.file, f" {place.function}(") + 1
+    right = _issue(file=place.file, line=line, description=expected.about)
+    assert evaluation._about(right, folder, expected)
+    assert not evaluation._about(_issue(file=place.file, line=line, description="There is no log of this."), folder, expected)
+    assert not evaluation._about(_issue(file=place.file, line=1, description=expected.about), folder, expected)
+
+
+def test_eval_can_use_two_models(monkeypatch, capsys):
+    made = []
+    monkeypatch.setattr("app.services.pipeline.build_llm", lambda *a: made.append(a) or FakeAI())
+    monkeypatch.setattr(FakeAI, "usage", None, raising=False)
+    main(["eval", "--yes", "--model", "claude-haiku-5-5", "--deep-model", "claude-sonnet-5-6", "--samples", str(evaluation.SAMPLES / "single_file")])
+    assert made == [("anthropic", None, "claude-haiku-5-5", None, "claude-sonnet-5-6")]
+    out = capsys.readouterr().out
+    assert "to claude-haiku-5-5 and claude-sonnet-5-6 in about" in out and "across files" not in out
+
+
+def test_the_estimate_is_close_to_what_was_measured():
+    # 2026-12-28, the four samples of that time: 66 requests with about 50,000 tokens cost $0.48 and $0.06.
+    assert 0.4 < estimated_cost("claude-sonnet-5-6", 50_000, 66) < 0.6
+    assert 0.05 < estimated_cost("claude-haiku-5-5", 50_000, 66) < 0.075
+    assert estimated_cost("claude-sonnet-5-6", 1_000_000, 100) > 5  # full requests get long replies
 
 
 def test_eval_needs_samples(tmp_path, capsys):

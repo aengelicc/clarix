@@ -1,0 +1,15 @@
+{
+  "about": "The end of a session is kept in milliseconds and compared with seconds, so sessions never end.",
+  "places": [
+    {
+      "file": "sessions.js",
+      "function": "currentSession"
+    }
+  ],
+  "words": [
+    "millisecond",
+    "never (?:expire|end)",
+    "/ ?1000",
+    "\\bunits?\\b"
+  ]
+}

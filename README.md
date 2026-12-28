@@ -196,7 +196,20 @@ Some mistakes show only when two pieces of code are compared. So after the AI ha
 
 All of this counts toward the spending limit. The progress line shows the number of requests and the estimated cost before each part starts, and the coverage notes say what was left out. A large project has more related code than fits in one request, so this does not compare everything. It needs the review file by file, and does not run in bundle mode. Turn it off with `CROSS_FILE_REVIEW_ENABLED=false`.
 
-To see how well it works with your model, run `clarix eval` in `backend/`. It has four small applications with a known mistake and the same four without it, and prints how many mistakes were found and how many correct ones were wrongly reported. It first shows the estimated cost, and sends nothing without `--yes`. The samples are in the source code, not in the Docker image. This review was tested with a stand-in for the AI, so its results with a real model are not measured yet.
+### Two models for one scan
+
+Reading the files one by one is most of the text of an AI review, and a cheap model can do it. The deeper checks need more reasoning, but the number of requests for them is limited: comparing related code, judging the design, the second look at critical and high findings, the check of earlier findings, and the project summary. So a scan can use two models. Under **Analysis Settings**, pick **Claude Haiku 5.5, with Claude Sonnet 5.6 for the deeper checks**, or set `ANTHROPIC_MODEL` and `ANTHROPIC_DEEP_MODEL`. By default one model does everything.
+
+- **What this cannot do:** when the cheap model misses a mistake inside one file, the stronger one sees that code only if it is part of a comparison. The second look checks what was found, not what was missed. The rules and scanners find the same with any model.
+- **Cost:** both models count toward one spending limit, and the report shows what each of them used. On a small project most of the cost is the deeper checks, so two models save the most on a large one.
+- **Thinking longer:** `ANTHROPIC_FILE_EFFORT=high` makes a Claude model think harder about each single file. That costs more than the estimate says.
+- **Bundle AI mode** uses the first model only. Fix plans use the second one when the server has one.
+
+### Measuring a model
+
+Run `clarix eval` in `backend/` to see how well a model does. It has 12 small applications with a known mistake and the same 12 without it. In 7 of them the mistake shows only when files are compared, and in 5 it is inside one file, which is what the model for single files has to find. It prints how many mistakes were found and how many correct ones were wrongly reported. `--deep-model` tries two models. It first shows the estimated cost, and sends nothing without `--yes`. The samples are in the source code, not in the Docker image.
+
+Measured so far, on 2026-12-28, with one run for each model on the 4 oldest samples across files: Claude Sonnet 5.6 and Claude Haiku 5.5 both found 4 of 4 mistakes and wrongly reported none, for $0.48 and $0.06. Haiku also reported two other things in the correct samples. So these samples do not separate the two models. The 8 harder ones, and two models together, have not been run with a real AI yet. `eval` prints other findings with their text, so that you can judge them, and `--output` saves all of them.
 
 ### AI review of a large project
 
@@ -221,7 +234,7 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `GET /api/scans/{id}/report` | Latest report |
 | `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none |
 | `GET /api/scans/{id}/ai-review` | How many application files the AI has read, and what the rest would cost with each model |
-| `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `max_cost_usd` and `api_key` |
+| `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `llm_deep_model`, `max_cost_usd` and `api_key` |
 | `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |
 | `POST /api/scans/{id}/plan` | Write the steps with AI; send `framework`, `llm_provider` and `api_key` |
 | `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan. If the scan uses AI, send `confirm_cost: true`, and optionally `max_cost_usd`, or send `without_ai: true` |
@@ -271,9 +284,10 @@ clarix decisions import decisions.csv --project src     # shows what it would re
 clarix load http://localhost:3000/ --users 1,10,50 --max-p95 500 --format json -o load.json
 clarix audit after.json --load-test load.json -o audit.html
 
-# Try the AI review across files on samples with a known answer (costs money; without --yes it only shows the estimate)
+# Try the AI review on samples with a known answer (costs money; without --yes it only shows the estimate)
 clarix eval
 clarix eval --yes --max-cost 3
+clarix eval --model claude-haiku-5-5 --deep-model claude-sonnet-5-6 --yes --max-cost 3
 
 # Or without installing
 python -m clarix_cli scan ./src --format text
@@ -349,8 +363,11 @@ All backend config lives in `backend/.env`:
 | `LLM_PROVIDER`       | `anthropic`                | `anthropic` or `openai`. Before December 2026 the default was `openai`, so set it if you only have an OpenAI key |
 | `ANTHROPIC_API_KEY`  | —                          | Required for LLM analysis with Claude    |
 | `ANTHROPIC_MODEL`    | `claude-sonnet-5-6`        | Claude model ID                          |
+| `ANTHROPIC_DEEP_MODEL` | —                        | A second Claude model for the deeper checks and fix plans. When empty, the model above does everything |
+| `ANTHROPIC_FILE_EFFORT` | —                       | How hard Claude thinks about each single file: `low`, `medium`, `high`, `xhigh` or `max`. When empty, the model's default. Not for Claude Haiku 4.5 |
 | `OPENAI_API_KEY`     | —                          | Required for LLM analysis with GPT       |
 | `OPENAI_MODEL`       | `gpt-4o`                   | OpenAI model ID                          |
+| `OPENAI_DEEP_MODEL`  | —                          | The same as `ANTHROPIC_DEEP_MODEL`, for OpenAI |
 | `GITHUB_PAT`         | —                          | Personal access token for private repos  |
 | `MAX_FILES`          | `100`                      | Most files sent for AI review            |
 | `MAX_FILE_SIZE_KB`   | `500`                      | Largest file sent for AI review          |

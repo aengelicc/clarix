@@ -35,22 +35,44 @@ def server_model(provider: str) -> str:
     return settings.anthropic_model if provider == "anthropic" else settings.openai_model
 
 
-def build_llm(provider: str | None, api_key: str | None, model: str | None = None,
-              max_cost_usd: float | None = None) -> LLMClient:
-    provider = (provider or settings.llm_provider).lower()
+def server_deep_model(provider: str) -> str | None:
+    """The server's model for what needs more than one file. None when one model does everything."""
+    deep = settings.anthropic_deep_model if provider == "anthropic" else settings.openai_deep_model
+    return deep if deep and deep != server_model(provider) else None
+
+
+def choose_models(provider: str, model: str | None, deep_model: str | None) -> tuple[str, str | None]:
+    """The model for single files, and the one for the rest if that is another one.
+
+    A model that is named without a `deep_model` does everything.
+    """
+    deep_model = deep_model or (None if model else server_deep_model(provider))
     model = model or server_model(provider)
-    if max_cost_usd is not None and price(model) is None:
-        raise ScanError(f"Clarix does not know the price of {model}, so it cannot keep to a spending limit.")
+    return model, deep_model if deep_model != model else None
+
+
+def build_llm(provider: str | None, api_key: str | None, model: str | None = None, max_cost_usd: float | None = None,
+              deep_model: str | None = None) -> LLMClient:
+    """The client for a review of single files. Its `deep` is the client for the rest, and both count toward one limit."""
+    provider = (provider or settings.llm_provider).lower()
+    model, deep_model = choose_models(provider, model, deep_model)
+    for name in (model, deep_model):
+        if max_cost_usd is not None and name and price(name) is None:
+            raise ScanError(f"Clarix does not know the price of {name}, so it cannot keep to a spending limit.")
     api_key = api_key or (settings.anthropic_api_key if provider == "anthropic" else settings.openai_api_key)
     if not api_key:
         raise ScanError("This needs an AI key. Add one in Analysis Settings on the start page. Static scans work without it.")
-    return LLMClient(provider=provider, api_key=api_key, model=model, max_cost_usd=max_cost_usd)
+    effort = settings.anthropic_file_effort or None if provider == "anthropic" else None
+    llm = LLMClient(provider=provider, api_key=api_key, model=model, max_cost_usd=max_cost_usd, effort=effort)
+    if effort or deep_model:
+        llm.deep = LLMClient(provider=provider, api_key=api_key, model=deep_model or model, usage=llm.usage)
+    return llm
 
 
 def _llm_for_scan(request: AnalyzeRequest) -> LLMClient | None:
     if scan_mode(request) == "static":
         return None
-    return build_llm(request.llm_provider, request.api_key, request.llm_model, request.max_cost_usd)
+    return build_llm(request.llm_provider, request.api_key, request.llm_model, request.max_cost_usd, request.llm_deep_model)
 
 
 def check_request(request: AnalyzeRequest) -> None:
