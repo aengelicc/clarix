@@ -123,7 +123,7 @@ function App() {
               onContinueAI={openScan && openScan.source_type !== 'imported' && ((options) => continueAI(openScan.id, {
                 ...options, api_key: config.api_key || null, github_pat: config.github_pat || null,
               }))}
-              onRescan={openScan && openScan.source_type !== 'imported' && (() => rescan(openScan.id, keysFor(openScan)))}
+              onRescan={openScan && openScan.source_type !== 'imported' && ((options) => rescan(openScan.id, { ...keysFor(openScan), ...options }))}
               onChanged={refresh}
               onProjectGone={async () => { closeReport(); await refresh(); }}
               onReset={closeReport}

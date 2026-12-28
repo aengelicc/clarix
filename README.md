@@ -119,7 +119,7 @@ Scans run in the background and are listed under the form, so you can close the 
 
 1. **Fix plan.** Findings with one cause become one task, worst first, for one framework or all of them. This is free. **Write steps with AI** asks for specific steps. It sends the grouped findings and the lines of code they point at, not whole files, and shows the size of the request first.
 2. **Fix.** Download the plan and work through it yourself or with a coding assistant.
-3. **Rescan.** The **Changes and audit** tab shows what is fixed, still open and new.
+3. **Rescan.** The **Changes and audit** tab shows what is fixed, still open and new. A rescan repeats the settings of the scan. If they use AI, Clarix first shows the estimated cost, lets you set a spending limit, and offers a free rescan without AI.
 4. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes. Print it to get a PDF.
 
 A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat, also when it says that they are gone. The audit report is evidence of what a scan found. It does not certify compliance.
@@ -224,7 +224,8 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `max_cost_usd` and `api_key` |
 | `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |
 | `POST /api/scans/{id}/plan` | Write the steps with AI; send `framework`, `llm_provider` and `api_key` |
-| `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan |
+| `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan. If the scan uses AI, send `confirm_cost: true`, and optionally `max_cost_usd`, or send `without_ai: true` |
+| `GET /api/scans/{id}/rescan` | Whether scanning again uses AI, and what it would cost |
 | `GET /api/scans/{id}/comparison` | Changes since the scan before, or since `?baseline={id}` |
 | `GET /api/scans/{id}/audit-report` | HTML report; takes `baseline` and `framework` |
 | `GET, POST /api/scans/{id}/false-positives` | Marks for this code; send `file`, `rule_id`, `description` and `reason` to add one, with `line_hash` for one of several lines or `scope: "file"` for the whole file |

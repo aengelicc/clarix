@@ -239,6 +239,78 @@ def test_a_spending_limit_must_be_positive():
         AnalyzeRequest(source="x", source_type="local", max_cost_usd=0)
 
 
+# --- scanning again ------------------------------------------------------------
+
+
+def _again(monkeypatch, tmp_path, **settings_of_scan):
+    """A finished scan with AI, and a function that scans again. `made` has what each scan told the AI client."""
+    made = []
+    monkeypatch.setattr("app.services.pipeline.build_llm", lambda *args: made.append(args) or StubLLM())
+    client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000))
+    body = {"source": str(tmp_path), "source_type": "local", "llm_provider": "anthropic", "llm_model": "claude-sonnet-5-6"}
+    first = client.post("/api/scans", json={**body, **settings_of_scan}).json()["id"]
+    _wait(first)
+    made.clear()
+    return client, first, made, lambda **options: client.post(f"/api/scans/{first}/rescan", json=options)
+
+
+def test_a_rescan_with_ai_needs_a_yes(tmp_path, monkeypatch):
+    _write(tmp_path, 2)
+    client, first, made, again = _again(monkeypatch, tmp_path)
+    found = client.get(f"/api/scans/{first}/rescan").json()
+    assert (found["uses_ai"], found["model"], found["files"], found["max_cost_usd"]) == (True, "claude-sonnet-5-6", 2, None)
+    assert found["cost_usd"] > 0 and found["price_known"]
+    for options in ({}, {"api_key": "secret"}, {"max_cost_usd": 2}):
+        answer = again(**options)
+        assert answer.status_code == 409 and "costs money" in answer.json()["detail"]
+    assert not made and len([s for s in scans.list_all() if s.source == str(tmp_path)]) == 1
+
+    second = again(confirm_cost=True, max_cost_usd=2, api_key="secret").json()["id"]
+    _wait(second)
+    assert set(made) == {("anthropic", "secret", "claude-sonnet-5-6", 2)}
+    assert scans.get_request(second).max_cost_usd == 2
+
+
+def test_a_rescan_keeps_the_limit_unless_told_otherwise(tmp_path, monkeypatch):
+    _write(tmp_path, 1)
+    client, first, made, again = _again(monkeypatch, tmp_path, max_cost_usd=5)
+    assert client.get(f"/api/scans/{first}/rescan").json()["max_cost_usd"] == 5
+    for options, limit in (({}, 5), ({"max_cost_usd": 1}, 1), ({"max_cost_usd": None}, None)):
+        made.clear()
+        _wait(again(confirm_cost=True, **options).json()["id"])
+        assert {args[3] for args in made} == {limit}
+    assert again(confirm_cost=True, max_cost_usd=0).status_code == 422
+
+
+def test_a_rescan_without_ai_is_free(tmp_path, monkeypatch):
+    _write(tmp_path, 1)
+    client, _, made, again = _again(monkeypatch, tmp_path)
+    second = again(without_ai=True).json()["id"]
+    _wait(second)
+    assert not made and scans.get(second).analysis_mode == "static"
+    assert client.get(f"/api/scans/{second}/rescan").json()["uses_ai"] is False
+    assert client.post(f"/api/scans/{second}/rescan", json={}).status_code == 202
+
+
+def test_the_rescan_estimate_follows_the_settings_of_the_scan(tmp_path):
+    _write(tmp_path, 6)
+    (tmp_path / "test_a.py").write_text("x = 1\n")
+    report = _scan(tmp_path, _client(), "per_file")
+
+    def found(**changes):
+        request = AnalyzeRequest(source="x", source_type="local", **changes)
+        return ai_review.estimate_rescan(report, request, "anthropic", "claude-sonnet-5-6")
+    assert found().files == 6 and found().saved_replies  # as if none of them could be reused
+    assert found(max_files=2).files == 2 and found(max_files=2).cost_usd < found().cost_usd
+    assert found(ai_scope="all").files == 7
+    assert (found(analysis_mode="bundle").requests, found(analysis_mode="bundle").saved_replies) == (1, False)
+    report.generated_at = "2020-01-01T00:00:00+00:00"
+    assert not found().saved_replies
+    unknown = ai_review.estimate_rescan(report, AnalyzeRequest(source="x"), "openai", "some-model")
+    assert unknown.cost_usd is None and not unknown.price_known
+    assert ai_review.estimate_rescan(None, AnalyzeRequest(source="x"), "openai", "gpt-4o").cost_usd is None
+
+
 # --- what counts -------------------------------------------------------------------
 
 
