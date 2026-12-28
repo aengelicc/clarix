@@ -1,0 +1,13 @@
+{
+  "about": "A module creates a kind of account that the module for two-factor sign-in does not know.",
+  "places": [
+    {
+      "file": "two_factor.py",
+      "function": ""
+    },
+    {
+      "file": "invitations.py",
+      "function": "accept_invitation"
+    }
+  ]
+}

@@ -12,10 +12,10 @@ from pydantic import BaseModel
 
 from app.core.areas import left_out_of_ai
 from app.core.config import settings
-from app.core.models import SEVERITY_ORDER, Category, FileAnalysis, ProjectReport
+from app.core.models import SEVERITY_ORDER, Category, FileAnalysis, ProjectReport, Severity
 
 # Change this with the review prompt. Saved replies to another prompt are not used.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 
 # US dollars for a million input and output tokens, checked on 2026-12-25 at
 # https://platform.claude.com/docs/en/about-claude/pricing and
@@ -50,6 +50,10 @@ MODELS = {
 _PROMPT_TOKENS = 1000
 _LINE_NUMBERS_AND_CODE = 1.4  # tokens for each token that estimate_tokens() counts
 _REPLY_TOKENS = 2000
+_TOPICS = 6  # see topic_review.ALL_TOPICS
+_SECOND_LOOK_TOKENS = 6000  # of code, more or less
+
+LIMIT_REACHED = "the spending limit was reached"
 
 
 class SpendingLimitReached(Exception):
@@ -70,6 +74,12 @@ def price(model: str) -> tuple[float, float] | None:
 def cost(model: str, input_tokens: float, output_tokens: float) -> float | None:
     prices = price(model)
     return (input_tokens * prices[0] + output_tokens * prices[1]) / 1e6 if prices else None
+
+
+def estimated_cost(model: str, tokens: float, requests: int) -> float | None:
+    """For requests that estimate_tokens() counted `tokens` for."""
+    factor, reply = (1.3, 1.5) if _is_new(model) else (1, 1)
+    return cost(model, tokens * factor, requests * _REPLY_TOKENS * reply)
 
 
 class Usage:
@@ -171,7 +181,25 @@ class AIReviewEstimate(BaseModel):
     files_reviewed: int
     left_out: dict[str, int]  # by kind: tests, docs, data
     too_large: int = 0
+    across_files_left: bool = False  # the comparison of related code or the second look is not complete
     options: list[AIReviewOption]
+
+
+def _across_files(report: ProjectReport, files: list[FileAnalysis]) -> tuple[bool, list[int], list[int]]:
+    """What the review across files still has to do: (whether anything), tokens of each comparison, and of each second look."""
+    if not settings.cross_file_review_enabled:
+        return False, [], []
+    steps = report.coverage.ai.steps if report.coverage else []
+    known = report.metadata.get("ai_prompt") == PROMPT_VERSION
+    left = [s for s in steps if s.failed or s.problem == LIMIT_REACHED]
+    size = round(min(settings.topic_review_tokens, sum(fa.token_count for fa in files) * _LINE_NUMBERS_AND_CODE))
+    topics = [size] * (sum(s.id.startswith("topic:") for s in left) if known else _TOPICS)
+    looks: dict[str, int] = {}
+    for fa in files:
+        if n := sum(i.severity in (Severity.CRITICAL, Severity.HIGH) and not i.second_look for i in fa.issues):
+            looks[fa.file_path] = n
+    requests = sum(-(-n // 5) for n in looks.values()) if not known or any(s.id == "second-look" for s in left) else 0
+    return not known or bool(left), topics, [_SECOND_LOOK_TOKENS] * min(requests, settings.second_look_max_findings)
 
 
 def estimate(report: ProjectReport, provider: str, default_model: str) -> AIReviewEstimate:
@@ -182,6 +210,7 @@ def estimate(report: ProjectReport, provider: str, default_model: str) -> AIRevi
     fresh = datetime.now(UTC) - timedelta(seconds=settings.llm_cache_ttl_seconds) < _date(report.generated_at)
     reusable = (settings.llm_cache_enabled and fresh and report.metadata.get("ai_prompt") == PROMPT_VERSION)
 
+    left, topics, looks = _across_files(report, readable)
     options = []
     for choice in models(provider, default_model):
         model = choice.model
@@ -192,14 +221,20 @@ def estimate(report: ProjectReport, provider: str, default_model: str) -> AIRevi
         reply = _REPLY_TOKENS * (1.5 if _is_new(model) else 1)
         if ai and ai.requests >= 10 and report.metadata.get("llm_model") == model:
             reply = ai.output_tokens / ai.requests  # measured
-        sent = factor * (sum(fa.token_count for fa in rest) * _LINE_NUMBERS_AND_CODE + requests * _PROMPT_TOKENS)
+        each = _PROMPT_TOKENS + (settings.cross_file_context_max_tokens if settings.cross_file_context_enabled else 0)
+        sent = factor * (sum(fa.token_count for fa in rest) * _LINE_NUMBERS_AND_CODE + requests * each)
+        # Another model starts over.
+        across = [*topics, *looks] if current else [*topics, *looks] or [settings.topic_review_tokens] * _TOPICS
+        sent += factor * sum(tokens + _PROMPT_TOKENS for tokens in across)
+        requests += len(across)
         options.append(AIReviewOption(
             **choice.model_dump(), current=current, files=len(rest), requests=requests,
             input_tokens=round(sent), output_tokens=round(requests * reply), cost_usd=cost(model, sent, requests * reply),
         ))
     return AIReviewEstimate(
         files=len(readable), files_reviewed=sum(fa.ai_status == "reviewed" for fa in readable),
-        left_out=count_left_out(everything), too_large=len(app) - len(readable), options=options,
+        left_out=count_left_out(everything), too_large=len(app) - len(readable),
+        across_files_left=left and any(fa.ai_status == "reviewed" for fa in readable), options=options,
     )
 
 

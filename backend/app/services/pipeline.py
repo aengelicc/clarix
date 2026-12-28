@@ -20,6 +20,7 @@ from app.services.ingestion import (
 from app.services.json_store import StoreError
 from app.services.llm import LLMClient
 from app.services.projects import IMPORTED, keys_of_source
+from app.services.topic_review import OldFinding
 
 
 class ScanError(Exception):
@@ -68,7 +69,8 @@ def check_request(request: AnalyzeRequest) -> None:
 
 
 def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None = None,
-                 on_progress=None, earlier_files: Iterable[str] = (), project: Sequence[str] = ()) -> ProjectReport:
+                 on_progress=None, earlier_files: Iterable[str] = (), project: Sequence[str] = (),
+                 old_findings: Sequence[OldFinding] = ()) -> ProjectReport:
     """Run the full pipeline. Raises ScanError or ScanCancelled.
 
     `project` has the names that its false-positive marks can have, see `projects.keys`.
@@ -104,11 +106,15 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
             },
             ai_scope=request.ai_scope,
             project=project or keys_of_source(request.source),
+            cross_file_review=settings.cross_file_review_enabled,
+            topic_tokens=settings.topic_review_tokens,
+            second_look_max=settings.second_look_max_findings,
+            old_findings_max=settings.old_findings_max,
         )
         report = analyzer.analyze_repo(
             repo_path, discovery.files, repo_name, source_type,
             on_progress=on_progress, mode=scan_mode(request), discovery=discovery,
-            earlier_files=earlier_files,
+            earlier_files=earlier_files, old_findings=old_findings,
         )
         report.metadata |= ingestor.checkout.metadata()
         return report

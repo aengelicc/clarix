@@ -134,6 +134,12 @@ def _build_result(issue: Issue, rule_id: str) -> dict[str, Any]:
         "locations": [{"physicalLocation": physical}],
     }
 
+    if issue.other_places:
+        result["relatedLocations"] = [
+            {"physicalLocation": {"artifactLocation": {"uri": p.file}, **({"region": {"startLine": p.line}} if p.line else {})}}
+            for p in issue.other_places
+        ]
+
     # Attach compliance / category metadata as SARIF properties for tooling that reads them.
     result_props: dict[str, Any] = {
         "category": issue.category.value,
@@ -149,6 +155,8 @@ def _build_result(issue: Issue, rule_id: str) -> dict[str, Any]:
         result_props["alsoFoundBy"] = issue.also_found_by
     if issue.hipaa_reference:
         result_props["hipaaReference"] = issue.hipaa_reference
+    if issue.second_look:
+        result_props["secondLook"] = issue.second_look.model_dump(exclude_none=True)
     result["properties"] = result_props
     return result
 

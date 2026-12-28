@@ -102,7 +102,7 @@ def store(report: ProjectReport, request: AnalyzeRequest, project_id: str) -> st
 
 def _needs_ai_retry(report: ProjectReport) -> bool:
     ai = report.coverage.ai if report.coverage else None
-    return bool(ai and (ai.files_failed or ai.architecture_status == "failed"))
+    return bool(ai and (ai.files_failed or ai.architecture_status == "failed" or any(s.failed for s in ai.steps)))
 
 
 def _project_of(scan_id: str) -> str:
@@ -127,6 +127,7 @@ def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
         report = run_analysis(
             request, cancel_event=job.cancel, on_progress=on_progress,
             earlier_files=history.files_to_follow(project_id), project=projects.keys(project_id),
+            old_findings=history.open_ai_findings(project_id),
         )
         _save_report(scan_id, report)
     except ScanCancelled:

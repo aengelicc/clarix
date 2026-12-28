@@ -46,7 +46,8 @@ Clarix is built for the *right before I push* moment:
 | 🕰️ **History** | Every finding of a project over all its scans: when it was found, fixed or came back, and what was decided, with a lifetime report. |
 | ⚡ **Performance** | Finds code that gets slow with many users or items, and load tests your running app. |
 | 🗺️ **Architecture** | A map of how your folders depend on each other, with import circles, oversized files and complex functions. |
-| 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. |
+| 🚪 **Route table** | Every route of FastAPI, Flask, Django and Express apps with its access checks, also those that are added where a router is registered. No AI needed. |
+| 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. It also compares code across files, and takes a second look at serious findings. |
 | 🌐 **GitHub + local** | Paste a repo URL or browse a local folder. Public or private repos. |
 | ⚙️ **Rules manager** | Enable, disable, edit, add, or bulk-toggle rules from the UI. |
 | ⏯️ **Background scans** | Scans run on the server. Close the page, come back later, and resume a scan that was cut short. |
@@ -79,7 +80,7 @@ cp .env.example .env
 
 Edit `.env` (only required for LLM analysis — static-only mode needs no keys):
 ```env
-LLM_PROVIDER=anthropic          # or openai
+LLM_PROVIDER=anthropic          # the default, or openai
 ANTHROPIC_API_KEY=sk-ant-...
 OPENAI_API_KEY=sk-...
 GITHUB_PAT=ghp_...              # only for private repos
@@ -121,7 +122,7 @@ Scans run in the background and are listed under the form, so you can close the 
 3. **Rescan.** The **Changes and audit** tab shows what is fixed, still open and new.
 4. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes. Print it to get a PDF.
 
-A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat. The audit report is evidence of what a scan found. It does not certify compliance.
+A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat, also when it says that they are gone. The audit report is evidence of what a scan found. It does not certify compliance.
 
 ### History and the lifetime report
 
@@ -131,7 +132,7 @@ Scans of the same product form a **project**. After each scan, Clarix matches th
 - **Decisions.** Press **Decide** to record a false positive, an accepted risk, that a finding does not apply, or a note, with your name and the reason. An accepted risk needs an owner and an end date, and counts as open again after that date. A decision holds until the code on that line changes. You can confirm a fix yourself only when the last scan could not check it.
 - **False positives** recorded here are also left out of later scans. The other decisions are not: a scan report shows what the scan found, and the history shows what became of it. A possible secret stays in scan reports too, because Clarix keeps no fingerprint of it.
 - **Lifetime report.** For all time, or between two dates or scan labels, as HTML, Word, CSV or JSON: open findings at each scan, each fix with its dates, commits and proof, median days to fix, findings that came back, decisions, and what each scan covered. It marks scans that checked less than others. The date of a fix is the date of the scan that showed it.
-- **AI findings** that the AI does not repeat stay open as "not confirmed", because the AI words things differently each time. Settle them by hand, or in one go with a CSV file.
+- **AI findings.** The AI words things differently each time. So when a file has changed, Clarix asks the AI whether each open finding of its own is still there. One that is only worded differently stays the same finding. One that the AI says is gone is listed under **The AI says these are fixed**, with the reason, and still counts as open until you confirm it. The rest stay "not confirmed". Settle them by hand, or in one go with a CSV file.
 - **Deleting a scan** deletes its report. The history keeps what it found, without code. Deleting the project deletes all of it, but keeps the false-positive marks.
 
 The first start after an update copies the database to `clarix-before-v2-….db` in `DATA_DIR` and then upgrades it. The scans that are stored already become the start of the history. The copy holds your old reports, so delete it when you no longer need it.
@@ -152,6 +153,24 @@ Reading code cannot tell how fast an app really is. For that, start your app and
 - It can only test apps on the same machine until you list other hosts in `LOAD_TEST_HOSTS`.
 - In Docker, set `LOAD_TEST_HOSTS=host.docker.internal` and test `http://host.docker.internal:<port>/`. On Linux, your app must also accept connections from outside its own machine, for example by listening on `0.0.0.0`.
 - The latest result is part of the audit report.
+
+### Web routes
+
+The **Architecture** tab lists the routes of FastAPI, Flask, Django and Express applications, with the access checks on the route, on its router, where the router is registered, and on the whole application. A route shows "unknown" when the code does not settle it. Clarix reports a route without a check when the routes next to it have one.
+
+The table comes from reading the code, not from running it. It recognizes checks by their names and by what they do, such as answering with status 401 or 403. So it can miss an unusual one, and it does not say whether a check is the right one.
+
+### AI review across files
+
+Some mistakes show only when two pieces of code are compared. So after the AI has read the files one by one, it does three more things:
+
+1. **Compares related code** about sign-in and sessions, permissions, secrets, running commands, data export, and safety settings with every place that reads them. For each topic it gets one selection of code from the whole application. A finding must name at least two places.
+2. **Takes a second look** at critical and high findings, also those of the rules and scanners, with the function, its callers and the access checks of its routes. The finding then shows **AI confirms**, **AI disputes this** or **AI is unsure**, with the reason and the line that proves it. A disputed finding stays in the report and still counts. Only a person can set it aside.
+3. **Checks its own earlier findings**, as described under [History](#history-and-the-lifetime-report).
+
+All of this counts toward the spending limit. The progress line shows the number of requests and the estimated cost before each part starts, and the coverage notes say what was left out. A large project has more related code than fits in one request, so this does not compare everything. It needs the review file by file, and does not run in bundle mode. Turn it off with `CROSS_FILE_REVIEW_ENABLED=false`.
+
+To see how well it works with your model, run `clarix eval` in `backend/`. It has four small applications with a known mistake and the same four without it, and prints how many mistakes were found and how many correct ones were wrongly reported. It first shows the estimated cost, and sends nothing without `--yes`. The samples are in the source code, not in the Docker image. This review was tested with a stand-in for the AI, so its results with a real model are not measured yet.
 
 ### AI review of a large project
 
@@ -225,6 +244,10 @@ clarix decisions import decisions.csv --project src     # shows what it would re
 clarix load http://localhost:3000/ --users 1,10,50 --max-p95 500 --format json -o load.json
 clarix audit after.json --load-test load.json -o audit.html
 
+# Try the AI review across files on samples with a known answer (costs money; without --yes it only shows the estimate)
+clarix eval
+clarix eval --yes --max-cost 3
+
 # Or without installing
 python -m clarix_cli scan ./src --format text
 
@@ -234,7 +257,7 @@ clarix rules --scanner owasp
 
 | | |
 |---|---|
-| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `import`, `history`, `decisions`, `report`, `load`, `scanners`, `rules`, `version` |
+| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `import`, `history`, `decisions`, `report`, `eval`, `load`, `scanners`, `rules`, `version` |
 | **Output formats** | `text`, `json`, `sarif` |
 | **Exit codes** | `0` clean · `1` findings at/above threshold · `2` usage error · `3` scan error |
 
@@ -296,9 +319,9 @@ All backend config lives in `backend/.env`:
 
 | Variable             | Default                    | Description                              |
 |----------------------|----------------------------|------------------------------------------|
-| `LLM_PROVIDER`       | `anthropic`                | `anthropic` or `openai`                  |
+| `LLM_PROVIDER`       | `anthropic`                | `anthropic` or `openai`. Before December 2026 the default was `openai`, so set it if you only have an OpenAI key |
 | `ANTHROPIC_API_KEY`  | —                          | Required for LLM analysis with Claude    |
-| `ANTHROPIC_MODEL`    | `claude-sonnet-4-6`        | Claude model ID                          |
+| `ANTHROPIC_MODEL`    | `claude-sonnet-5-6`        | Claude model ID                          |
 | `OPENAI_API_KEY`     | —                          | Required for LLM analysis with GPT       |
 | `OPENAI_MODEL`       | `gpt-4o`                   | OpenAI model ID                          |
 | `GITHUB_PAT`         | —                          | Personal access token for private repos  |
@@ -311,6 +334,12 @@ All backend config lives in `backend/.env`:
 | `SCANNER_TIMEOUT_SECONDS` | `900`                 | Longest that one external scanner may run |
 | `OSV_OFFLINE`        | `false`                    | Look dependencies up in a downloaded copy of the OSV databases, so that package names are not sent to api.osv.dev |
 | `AI_CONCURRENCY`     | `4`                        | Files sent to the AI at the same time. Lower it if you hit rate limits |
+| `CROSS_FILE_CONTEXT_ENABLED` | `true`             | Send the start of imported files, the access checks of routes and the lines that call a file along with it |
+| `CROSS_FILE_CONTEXT_MAX_TOKENS` | `2000`          | Most tokens of imported code for each file |
+| `CROSS_FILE_REVIEW_ENABLED` | `true`              | Compare related code, take a second look, and check earlier AI findings |
+| `TOPIC_REVIEW_TOKENS` | `30000`                   | Code for each of the six topics |
+| `SECOND_LOOK_MAX_FINDINGS` | `50`                 | Most critical and high findings that get a second look |
+| `OLD_FINDINGS_MAX`   | `100`                      | Most earlier AI findings to ask about in one scan |
 | `PLAN_TASKS_PER_REQUEST` | `8`                    | Problems sent to the AI in one request for a fix plan |
 | `PLAN_MAX_REQUESTS`  | `5`                        | Most AI requests for one plan; problems beyond that keep the built-in advice |
 | `MAX_CONCURRENT_SCANS` | `2`                      | Scans that run at the same time; others wait |
@@ -374,6 +403,7 @@ Without `API_SECRET_TOKEN`, the API only answers requests from the machine it ru
 | [Ruff](https://github.com/astral-sh/ruff) | Blocking calls in async Python, complex functions | MIT | included | included | included |
 | [Oxlint](https://github.com/oxc-project/oxc) | Slow patterns and complex functions in JavaScript and TypeScript | MIT | `npm install -g oxlint` | same | same |
 | Code map | Imports between files, queries in loops | part of Clarix | included | included | included |
+| Route table | Web routes without an access check | part of Clarix | included | included | included |
 
 Clarix runs each one as a separate program and uses whichever it finds on `PATH`. The Docker image has all of them. When one is missing or fails, the scan still finishes, the report says so, and the controls it would have checked are never shown as `no_findings`.
 

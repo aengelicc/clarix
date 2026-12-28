@@ -38,6 +38,7 @@ from app.services.compare import (
     why_maybe_not_new,
 )
 from app.services.sarif import all_issues
+from app.services.topic_review import OldFinding
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ def redact(text: str) -> str:
 
 def _pare(issue: Issue) -> Issue:
     return issue.model_copy(update={
-        "file": path_of(issue), "code_snippet": None, "recommendation": "",
+        "file": path_of(issue), "code_snippet": None, "recommendation": "", "second_look": None,
         "description": redact(issue.description) if issue.source == "llm" else issue.description,
     })
 
@@ -158,8 +159,11 @@ def _evidence(report: ProjectReport) -> bytes:
         repo_name=report.repo_name, overall_risk_score=report.overall_risk_score, source_type=report.source_type, file_analyses=in_files,
         project_level_issues=[_pare(i) for i in report.project_level_issues],
         security_findings=[_pare(i) for i in all_issues(report)[listed:]],  # the ones that are nowhere else
-        coverage=report.coverage.model_copy(update={"suppressed": [
-            s.model_copy(update={"issue": _pare(s.issue), "reason": redact(s.reason)}) for s in report.coverage.suppressed]}),
+        coverage=report.coverage.model_copy(update={
+            "suppressed": [s.model_copy(update={"issue": _pare(s.issue), "reason": redact(s.reason)}) for s in report.coverage.suppressed],
+            "ai": report.coverage.ai.model_copy(update={"old_findings": [
+                o.model_copy(update={"description": redact(o.description), "reason": redact(o.reason)})
+                for o in report.coverage.ai.old_findings]})}),
         metadata=report.metadata, generated_at=report.generated_at,
     )
     return zlib.compress(kept.model_dump_json().encode())
@@ -335,8 +339,10 @@ class Ledger:
             if new_path:
                 prefix = f"The file moved from {path} to {new_path}. "
                 issue = issue.model_copy(update={"file": new_path})
-        if issue.source == "llm" and sha256 and scan.sha256.get(path_of(issue)) == sha256:
-            reason: str | None = "The AI did not report this again, but the file has not changed."
+        if answer := scan.coverage.ai_answer(finding.issue):
+            reason: str | None = answer
+        elif issue.source == "llm" and sha256 and scan.sha256.get(path_of(issue)) == sha256:
+            reason = "The AI did not report this again, but the file has not changed."
         else:
             reason = scan.coverage.why_not_checked(issue.model_copy(update={"also_found_by": by[1:]}), finding.rules)
         if reason:
@@ -514,6 +520,12 @@ def files_to_follow(project_id: str) -> set[str]:
     with database.connect() as db:
         rows = db.execute("SELECT DISTINCT file FROM findings WHERE project_id = ? AND state != 'fixed'", (project_id,)).fetchall()
     return {row["file"] for row in rows}
+
+
+def open_ai_findings(project_id: str) -> list[OldFinding]:
+    """AI findings that a new scan should ask about, because the AI words them differently each time."""
+    return [OldFinding(f.issue, f.file_sha256) for f in read_findings(project_id)
+            if f.issue.source == "llm" and f.state in ("open", "unconfirmed", "accepted_risk")]
 
 
 def set_label(project_id: str, history_scan_id: int, label: str) -> bool:

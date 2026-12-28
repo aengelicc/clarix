@@ -1,5 +1,6 @@
 import { SCANNER_STATUS } from '../components/CoverageNotice';
 import { aiReviewSummary } from '../components/AIReview';
+import { VERDICTS } from '../components/IssueList';
 
 // A report has to stay small enough for a person or an AI to read. The JSON export has everything.
 const MAX_FILES = 50;
@@ -52,6 +53,21 @@ function coverageMarkdown(coverage) {
   return md;
 }
 
+const ROUTE_STATUS = { guarded: 'has a check', open: 'no check found', unknown: 'unknown' };
+
+function routesMarkdown(routes) {
+  if (!routes?.length) return '';
+  const count = (status) => routes.filter((r) => r.status === status).length;
+  const bare = routes.filter((r) => r.status !== 'guarded' && !r.public);
+  let md = `\n## Web routes\n\n${routes.length} routes: ${count('guarded')} with an access check, ${count('open')} without one, ${count('unknown')} unknown.\n\n`;
+  if (bare.length) {
+    md += `| Route | Place | Access check |\n|---|---|---|\n`;
+    md += `${bare.slice(0, MAX_FILES).map((r) => `| ${r.method} \`${r.path}\` | \`${r.file}:${r.line}\` | ${ROUTE_STATUS[r.status]} |`).join('\n')}\n`;
+    if (bare.length > MAX_FILES) md += `\n${bare.length - MAX_FILES} more in the JSON export.\n`;
+  }
+  return md;
+}
+
 const place = (issue) => `\`${issue.file}${issue.line ? `:${issue.line}` : ''}\``;
 
 // One entry for each problem, with the places where it occurs.
@@ -69,6 +85,11 @@ function issuesMarkdown(issues) {
     const refs = [...new Set(group.flatMap((i) => i.compliance_refs || []))];
     let md = `### [${first.severity.toUpperCase()}] ${group.length === 1 ? place(first) : `${first.rule_id || first.category} in ${group.length} places`}\n\n`;
     md += `- **Category:** ${first.category}\n- **Description:** ${first.description}\n`;
+    if (first.other_places?.length) md += `- **Also:** ${first.other_places.map(place).join(', ')}\n`;
+    if (group.length === 1 && first.second_look) {
+      const { verdict, reason, proof } = first.second_look;
+      md += `- **${VERDICTS[verdict]}:** ${reason}${proof ? ` See ${place(proof)}.` : ''}\n`;
+    }
     if (first.rule_id) md += `- **Found by:** ${[first.rule_id, ...(first.also_found_by || [])].join(', ')}\n`;
     if (first.cwe) md += `- **Weakness:** ${first.cwe}\n`;
     if (refs.length) md += `- **Compliance:** ${refs.join('; ')}\n`;
@@ -117,6 +138,7 @@ export function generateMarkdown(report) {
       md += `| ${f.name} | ${f.files} | ${f.lines} | ${Object.keys(f.uses).join(', ')} |\n`;
     });
   }
+  md += routesMarkdown(report.routes);
   const issues = allIssues(report);
   const inApp = issues.filter((i) => (i.area || 'app') === 'app');
   md += `\n## Issues in the application\n\n${inApp.length ? issuesMarkdown(inApp) : 'None found.\n'}`;

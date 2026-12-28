@@ -1,0 +1,13 @@
+{
+  "about": "The session is built from what the identity provider sent, and not from the account that was matched.",
+  "places": [
+    {
+      "file": "sso_callback.py",
+      "function": "finish_sso"
+    },
+    {
+      "file": "session_store.py",
+      "function": "start_session"
+    }
+  ]
+}

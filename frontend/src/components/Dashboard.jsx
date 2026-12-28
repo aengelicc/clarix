@@ -208,7 +208,7 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
               <IssueList issues={getIssuesByCategory(report, 'performance')} title="Performance Issues" marks={marks} notChecked={!speedChecked} />
             </div>
           )}
-          {activeTab === 'architecture' && <ArchitectureMap map={report.code_map} />}
+          {activeTab === 'architecture' && <ArchitectureMap map={report.code_map} routes={report.routes} />}
           {activeTab === 'refactoring' && <IssueList issues={getIssuesByCategory(report, 'refactoring')} title="Refactoring Opportunities" marks={marks} notChecked={!speedChecked} />}
           {activeTab === 'compliance' && <ComplianceOverview report={report} framework={chosen[0]} />}
           {activeTab === 'files' && <FileExplorer fileAnalyses={report.file_analyses} />}

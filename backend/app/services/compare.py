@@ -20,6 +20,10 @@ from app.services.weaknesses import WEAKNESSES
 _SCANNER_NAMES = {s.id: s.name for s in SCANNERS}
 
 
+# The start of the reason when the AI says that a finding of its own is fixed.
+AI_SAYS_GONE = "The AI looked for this exact problem and did not find it any more."
+
+
 class ComparedFinding(BaseModel):
     issue: Issue
     reason: str = ""  # why it is in this list, when that needs explaining
@@ -131,13 +135,25 @@ class Coverage:
         self.not_scanned = {f.path: f.reason for f in self.c.files_not_scanned}
         self.partly = {f.path.replace("\\", "/") for f in self.c.files_partly_scanned}
         self.scanners = {s.id: s for s in self.c.scanners}
+        self.answers = {(o.file, o.category, o.description): o for o in self.c.ai.old_findings}
         self.lowest = report.metadata.get("severity_threshold", "info")
+
+    def ai_answer(self, issue: Issue) -> str | None:
+        """What the AI said when this scan asked about an AI finding that it did not report again. A person has to confirm a fix."""
+        answer = self.answers.get((path_of(issue), issue.category, issue.description)) if issue.source == "llm" else None
+        if not answer or answer.answer == "present":
+            return None
+        if answer.answer == "gone":
+            return f"{AI_SAYS_GONE} {answer.reason}".strip() + " Confirm the fix by hand."
+        return f"The AI was asked about this exact problem and could not settle it. {answer.reason}".strip()
 
     def why_not_checked(self, issue: Issue, rules_before: Mapping[str, str]) -> str | None:
         """The reason that this scan could have missed the finding, or None if it looked for it.
 
         `rules_before` has the fingerprints of the rules in the scan that reported it, like `ScanCoverage.rules_run`.
         """
+        if answer := self.ai_answer(issue):
+            return answer
         path = path_of(issue)
         state = self.c.earlier_files.get(path)
         if state == "gone":
@@ -252,7 +268,7 @@ def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
 
     for issue in hidden.earlier:
         before, after = old.files.get(path_of(issue)), now.files.get(path_of(issue))
-        if issue.source == "llm" and before and after and before.sha256 and before.sha256 == after.sha256:
+        if issue.source == "llm" and not now.ai_answer(issue) and before and after and before.sha256 and before.sha256 == after.sha256:
             result.unconfirmed.append(ComparedFinding(
                 issue=issue, reason="The AI did not report this again, but the file has not changed."))
             continue

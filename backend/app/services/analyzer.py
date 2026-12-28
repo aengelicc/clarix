@@ -22,12 +22,15 @@ from app.core.models import (
     Severity,
     SuppressedFinding,
     UncheckedFile,
+    WebRoute,
 )
-from app.services import ai_review
+from app.services import ai_review, topic_review
+from app.services.compare import similar_ai_finding
 from app.services.coverage import apply_coverage_to_checklists, fingerprint, finish_coverage, rules_version
 from app.services.external_scanners import Scanner, run_scanners
 from app.services.file_utils import CODE_EXTENSIONS, Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.fp_store import find_mark, hash_description
+from app.services.framework_prompts import get_framework_block
 from app.services.frameworks import CONTROLS, FRAMEWORKS, build_checklist
 from app.services.llm import SYNTHESIS_FILE_LIMIT, AIReplyError, LLMClient, ReplyCutOff
 from app.services.sarif import CLARIX_VERSION
@@ -117,7 +120,15 @@ class CodeAnalyzer:
         scanner_options: dict[str, Any] | None = None,
         ai_scope: str = "app",  # or "all", to send tests, documentation and data files too
         project: str | Sequence[str] | None = None,  # whose false-positive marks apply, see projects.keys
+        cross_file_review: bool = False,  # compare related code and look again at findings, see topic_review
+        topic_tokens: int = 30_000,
+        second_look_max: int = 50,
+        old_findings_max: int = 100,
     ):
+        self.cross_file_review = cross_file_review
+        self.topic_tokens = topic_tokens
+        self.second_look_max = second_look_max
+        self.old_findings_max = old_findings_max
         self.ai_scope = ai_scope
         self.project = project
         self.llm = llm_client
@@ -131,7 +142,6 @@ class CodeAnalyzer:
         # Validated once at construction time so a bad id fails fast
         # (instead of crashing mid-analysis inside the LLM call).
         if frameworks:
-            from app.services.framework_prompts import get_framework_block
             get_framework_block(frameworks)  # raises ValueError on unknown id
         self.frameworks = frameworks or []
         self.cross_file_context = cross_file_context
@@ -180,6 +190,7 @@ class CodeAnalyzer:
         static_only: bool = False,
         discovery: Discovery | None = None,
         earlier_files: Iterable[str] = (),  # had findings in an earlier scan
+        old_findings: Iterable[topic_review.OldFinding] = (),  # that the AI reported before and that are still open
     ) -> ProjectReport:
         if static_only or self.llm is None:
             mode = "static"
@@ -193,11 +204,14 @@ class CodeAnalyzer:
         external: dict[str, list[Issue]] = {}
         given_to_scanners: set[str] = set()
         code_map: CodeMap | None = None
+        uses: dict[str, list[str]] = {}
+        routes: list[WebRoute] = []
         if self.scanners:
             results = run_scanners(
                 repo_path, self.scanners, cancel=self.cancel_event, on_progress=on_progress, **self.scanner_options,
             )
             coverage.scanners, given_to_scanners, code_map = results.runs, results.files, results.code_map
+            uses, routes = results.uses, results.routes
             self._check_cancel()
             for issue in results.issues:
                 external.setdefault(issue.file, []).append(issue)
@@ -225,8 +239,17 @@ class CodeAnalyzer:
         if mode != "static":
             coverage.ai.requested = True
             candidates = self._select_for_ai(file_analyses, coverage, whole_files=mode == "bundle")
-            review = self._review_bundle if mode == "bundle" else self._review_per_file
-            synthesis = review(repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map)
+            if mode == "bundle":
+                synthesis = self._review_bundle(repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress)
+            else:
+                code = self._code(repo_path_obj, file_analyses, uses, routes)
+                self._review_per_file(repo_path_obj, candidates, all_issues, coverage, on_progress, code)
+                reviewer = self._review_across_files(code, file_analyses, all_issues, coverage, on_progress, old_findings)
+                synthesis = self._synthesize(file_analyses, all_issues, coverage, on_progress, len(candidates), code_map)
+                if reviewer:
+                    items = synthesis.get("project_level_issues")
+                    topic_review.match_project_findings(reviewer, old_findings, items if isinstance(items, list) else [])
+                    self._check_cancel()
 
         languages = [
             LanguageBreakdown(language=lang, file_count=s["count"], line_count=s["lines"])
@@ -293,6 +316,7 @@ class CodeAnalyzer:
             **{f"{key}_checklist": entries for key, entries in checklists.items()},
             coverage=coverage,
             code_map=code_map,
+            routes=routes,
             metadata={
                 "total_files_analyzed": len([f for f in file_analyses if f.analyzed]),
                 "total_files_skipped": len([f for f in file_analyses if not f.analyzed]),
@@ -423,7 +447,51 @@ class CodeAnalyzer:
         all_issues.extend(kept)
         return len(kept)
 
-    def _ask_ai(self, repo_path_obj, fa: FileAnalysis) -> tuple[str, dict, str]:
+    def _code(self, repo_path_obj, file_analyses, uses, routes) -> topic_review.Code:
+        """The files that the AI may read, whatever the limit on the number of files to review one by one."""
+        texts = {}
+        if self.cross_file_context or self.cross_file_review:
+            for fa in ai_review.wanted(file_analyses, self.ai_scope == "all"):
+                if self.max_ai_file_size_kb and fa.size_bytes > self.max_ai_file_size_kb * 1024:
+                    continue
+                if (content := read_file_content(repo_path_obj / fa.file_path)) is not None:
+                    texts[Path(fa.file_path).as_posix()] = content
+        return topic_review.Code(texts, uses, routes)
+
+    def _review_across_files(self, code, file_analyses, all_issues, coverage, on_progress, old_findings) -> topic_review.Reviewer | None:
+        """What needs more than one file. See `topic_review`. The files that were reviewed stay those of the review before."""
+        if not self.cross_file_review or not any(fa.ai_status == "reviewed" for fa in file_analyses):
+            return None
+        assert self.llm is not None
+        reviewer = topic_review.Reviewer(
+            self.llm, code, coverage.ai, concurrency=self.ai_concurrency, on_progress=on_progress, describe_error=describe_ai_error,
+            cancelled=lambda: bool(self.cancel_event and self.cancel_event.is_set()))
+        by_path = {Path(fa.file_path).as_posix(): fa for fa in file_analyses}
+
+        def add(issues: Iterable[Issue]) -> None:
+            for issue in issues:
+                fa = by_path[issue.file]
+                issue.file = fa.file_path
+                known = next((i for i in fa.issues if i.source == "llm" and i.line and issue.line and abs(i.line - issue.line) <= 3
+                              and i.category == issue.category and similar_ai_finding(i, issue)), None)
+                if known:
+                    known.other_places = known.other_places or issue.other_places
+                    continue
+                kept = self._filter_false_positives([issue], coverage)
+                fa.issues = fa.issues + kept
+                all_issues.extend(kept)
+
+        add(topic_review.compare_topics(reviewer, self.topic_tokens, get_framework_block(self.frameworks)))
+        self._check_cancel()
+        add(topic_review.check_old_findings(
+            reviewer, old_findings, all_issues, {path: fa.sha256 for path, fa in by_path.items()}, self.old_findings_max,
+            everything=self.ai_scope == "all"))
+        self._check_cancel()
+        topic_review.second_look(reviewer, all_issues, self.second_look_max)
+        self._check_cancel()
+        return reviewer
+
+    def _ask_ai(self, repo_path_obj, fa: FileAnalysis, code: topic_review.Code) -> tuple[str, dict, str]:
         """Send one file, in parts if it is long. Returns its AI status, what was found, and what went wrong.
 
         A file counts as reviewed only when every part was. What was found in
@@ -441,7 +509,7 @@ class CodeAnalyzer:
             from app.services.context import build_context_for_file
             context = build_context_for_file(
                 repo_path_obj, abs_path, fa.language, content, max_tokens=self.cross_file_context_max_tokens,
-            )
+            ) + topic_review.context_for(code, Path(fa.file_path).as_posix())
         of_lines = count_lines(content)
         waiting = [(*part, 0) for part in ai_review.split(content, self.max_file_tokens)]
         replies: list[dict] = []
@@ -488,7 +556,7 @@ class CodeAnalyzer:
                 break
         return reply
 
-    def _review_per_file(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map):
+    def _review_per_file(self, repo_path_obj, candidates, all_issues, coverage, on_progress, code) -> None:
         """One AI call per file, several at a time. A failed call is recorded and the scan goes on."""
         lock = threading.Lock()
         failures_in_a_row = 0
@@ -500,7 +568,7 @@ class CodeAnalyzer:
             with lock:
                 if failures_in_a_row >= _MAX_CONSECUTIVE_AI_FAILURES:
                     return "not_reviewed", {}, "stopped after repeated AI errors"
-            status, found, problem = self._ask_ai(repo_path_obj, fa)
+            status, found, problem = self._ask_ai(repo_path_obj, fa, code)
             with lock:
                 # An answer that cannot be used says nothing about the next file.
                 if problem.startswith(_REQUEST_FAILED):
@@ -530,8 +598,6 @@ class CodeAnalyzer:
                 self._skip_ai(fa, problem)
             elif status == "failed":
                 fa.ai_status, fa.skip_reason = "failed", problem
-
-        return self._synthesize(file_analyses, all_issues, coverage, on_progress, total, code_map)
 
     def _synthesize(self, file_analyses, all_issues, coverage, on_progress, total, code_map) -> dict:
         assert self.llm is not None
@@ -573,7 +639,7 @@ class CodeAnalyzer:
         coverage.ai.architecture_files = min(len(file_summaries), SYNTHESIS_FILE_LIMIT)
         return result
 
-    def _review_bundle(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress, code_map):
+    def _review_bundle(self, repo_path_obj, candidates, file_analyses, all_issues, coverage, on_progress):
         """One AI call for as many files as fit in the token budget."""
         assert self.llm is not None
         sent: dict[str, FileAnalysis] = {}

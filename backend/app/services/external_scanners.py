@@ -1,6 +1,6 @@
 """Runs scanners as separate programs and turns their results into Clarix findings.
 
-Except for the code map, which is part of Clarix, they are open-source programs
+Except for the code map and the route table, which are part of Clarix, they are open-source programs
 with licenses that allow Clarix to be hosted and sold. A scanner that is not installed is reported as missing.
 
 A scanned repository is untrusted. Several of these tools read settings from
@@ -25,7 +25,7 @@ from typing import Any
 
 import pathspec
 
-from app.core.models import SEVERITY_ORDER, Category, CodeMap, Issue, ScannerRun, Severity
+from app.core.models import SEVERITY_ORDER, Category, CodeMap, Issue, ScannerRun, Severity, WebRoute
 from app.services import weaknesses
 from app.services.codemap import TEST_CODE
 from app.services.file_utils import SKIP_DIRS, Selection
@@ -50,6 +50,8 @@ class Result:
     unread: list[str] = field(default_factory=list)  # files the scanner could not parse
     unread_reasons: dict[str, str] = field(default_factory=dict)
     code_map: CodeMap | None = None
+    uses: dict[str, list[str]] = field(default_factory=dict)  # a file to the files it imports
+    routes: list[WebRoute] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -337,7 +339,8 @@ def _parse_oxlint(data: Any, code: Path) -> Result:
 
 
 def _parse_codemap(data: Any, code: Path) -> Result:
-    result = Result(unread=data["unread"], unread_reasons=data["reasons"], code_map=CodeMap(**data["map"]))
+    result = Result(unread=data["unread"], unread_reasons=data["reasons"], code_map=CodeMap(**data["map"]),
+                    uses=data["uses"])
     for f in data["findings"]:
         rule, severity = f["rule"], Severity.LOW
         if rule == "query-in-loop":
@@ -353,6 +356,24 @@ def _parse_codemap(data: Any, code: Path) -> Result:
         else:
             text = f"This file has {f['lines']:,} lines."
         result.issues.append(_issue("codemap", rule, rule, severity, f["file"], f["line"], text))
+    return result
+
+
+# --- Route table: which access checks apply to each web route ------------------------
+
+
+def _parse_routes(data: Any, code: Path) -> Result:
+    result = Result(unread=data["unread"], routes=[WebRoute(**r) for r in data["routes"]])
+    for f in data["findings"]:
+        if f["rule"] == "unguarded-router":
+            severity = Severity.HIGH if f["writes"] else Severity.MEDIUM
+            text = (f"The router registered here has no access check that Clarix can see, on it or on its routes, such as "
+                    f"{f['path']}. The other routers next to it have one, such as {f['example']}.")
+        else:
+            severity = Severity.MEDIUM if f["method"] in ("GET", "HEAD", "OPTIONS", "*") else Severity.HIGH
+            text = (f"{f['method'].replace('*', 'Any method on')} {f['path']} has no access check that Clarix can see. Most other "
+                    f"routes in this file have one, such as {f['example']}.")
+        result.issues.append(_issue("routes", f["rule"], "missing-access-check", severity, f["file"], f["line"], text))
     return result
 
 
@@ -435,6 +456,12 @@ SCANNERS: tuple[Scanner, ...] = (
         {"*": "included"},
         lambda code, out: [str(code), str(out)],
         _parse_codemap, ok_codes=(0,), script="codemap.py",
+    ),
+    Scanner(
+        "routes", "Route table", "MIT", "access checks on web routes", ("*.py", "*.js", "*.ts", "*.mjs", "*.cjs"),
+        ("missing-access-check",), {"*": "included"},
+        lambda code, out: [str(code), str(out)],
+        _parse_routes, ok_codes=(0,), script="routes.py",
     ),
 )
 
@@ -548,6 +575,8 @@ class ScannerResults:
     issues: list[Issue] = field(default_factory=list)
     files: set[str] = field(default_factory=set)  # that were given to the scanners
     code_map: CodeMap | None = None
+    uses: dict[str, list[str]] = field(default_factory=dict)
+    routes: list[WebRoute] = field(default_factory=list)
 
 
 def run_scanners(
@@ -577,4 +606,6 @@ def run_scanners(
         issues=[issue for s in scanners for issue in results[s.id][1].issues],
         files=set(files),
         code_map=next((r.code_map for _, r in results.values() if r.code_map), None),
+        uses=next((r.uses for _, r in results.values() if r.uses), {}),
+        routes=[route for _, r in results.values() for route in r.routes],
     )

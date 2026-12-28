@@ -8,11 +8,11 @@ _HERE = Path(__file__).parent
 
 
 class Settings(BaseSettings):
-    llm_provider: str = "openai"
+    llm_provider: str = "anthropic"
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o"
     anthropic_api_key: str | None = None
-    anthropic_model: str = "claude-sonnet-4-6"
+    anthropic_model: str = "claude-sonnet-5-6"
     github_pat: str | None = None
 
     # When set, all API endpoints require "Authorization: Bearer <token>".
@@ -76,12 +76,18 @@ class Settings(BaseSettings):
     llm_cache_ttl_seconds: int = 7 * 24 * 3600  # one week
     llm_cache_max_entries: int = 20_000
 
-    # Cross-file context for per-file LLM mode. When enabled, the analyzer
-    # follows the file's same-repo imports and inlines a budget-capped
-    # snippet of each (top 100 lines) into the LLM prompt. Off by default
-    # because it costs tokens on every per-file scan.
-    cross_file_context_enabled: bool = False
+    # Sends the start of the files that a file imports, and the lines that use
+    # it elsewhere, along with each file. It adds up to this many tokens a file.
+    cross_file_context_enabled: bool = True
     cross_file_context_max_tokens: int = 2000
+
+    # After the review of single files: compare related code across files, look
+    # again at critical and high findings, and ask about AI findings of earlier
+    # scans. See app/services/topic_review.py.
+    cross_file_review_enabled: bool = True
+    topic_review_tokens: int = Field(default=30_000, ge=2000, le=150_000)  # of code for each of six topics
+    second_look_max_findings: int = Field(default=50, ge=0)
+    old_findings_max: int = Field(default=100, ge=0)
 
     class Config:
         env_file = str(_HERE.parent.parent / ".env")

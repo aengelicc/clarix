@@ -58,15 +58,7 @@ class LLMClient:
 
     def __init__(self, provider: str | None = None, api_key: str | None = None, model: str | None = None,
                  max_cost_usd: float | None = None):
-        # Resolve provider: explicit arg > env var > "openai" default. The
-        # nested-if keeps mypy happy without a cast (os.getenv's overload
-        # with a str default returns str, but mypy is conservative here).
-        if provider:
-            provider_value: str = provider
-        else:
-            env_value = os.getenv("LLM_PROVIDER", "openai")
-            provider_value = env_value if env_value else "openai"
-        self.provider = provider_value.lower()
+        self.provider = (provider or os.getenv("LLM_PROVIDER") or settings.llm_provider).lower()
         self.api_key = api_key or self._get_default_api_key()
         self.model = model or self._get_default_model()
         self.usage = Usage(self.model, max_cost_usd)
@@ -80,8 +72,8 @@ class LLMClient:
 
     def _get_default_model(self) -> str:
         if self.provider == "anthropic":
-            return os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
-        return os.getenv("OPENAI_MODEL", "gpt-4o")
+            return os.getenv("ANTHROPIC_MODEL") or settings.anthropic_model
+        return os.getenv("OPENAI_MODEL") or settings.openai_model
 
     def _init_client(self):
         if not self.api_key:
@@ -278,6 +270,11 @@ Risk score: 0-100 where 0 = pristine, 100 = critical issues blocking deployment.
                 "_raw": response_text
             }
         return parsed
+
+    def ask(self, system_prompt: str, user_prompt: str) -> dict[str, Any] | None:
+        """Any question with a JSON object as its answer. Returns None when the reply cannot be read."""
+        reply = self._extract_json(self._call_llm(system_prompt, user_prompt))
+        return reply if isinstance(reply, dict) else None
 
     def plan_fixes(self, tasks: str, frameworks: list[str] | None = None) -> dict[str, Any] | None:
         """Ask how to fix a list of problems. Returns None when the reply cannot be read."""
