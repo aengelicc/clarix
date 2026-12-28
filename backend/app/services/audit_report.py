@@ -153,6 +153,8 @@ def _with_design(issue: Issue) -> str:
     if not issue.design:
         return escape(issue.description)
     text = f"<strong>{escape(issue.design.title)}.</strong> {escape(issue.description)}<br>Fix: {escape(issue.recommendation)}"
+    if issue.design.proposed:
+        text += f"<br>Proposed structure: {escape(issue.design.proposed)}"
     if issue.design.intended:
         text += (f"<br><em>Probably intended. <code>{escape(issue.design.intended_in)}</code> says: "
                  f"{escape(issue.design.intended)}</em>")

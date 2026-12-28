@@ -222,7 +222,7 @@ Focus on:
 5. **HIPAA Compliance Posture**: If this appears to be a healthcare application, assess systemic compliance gaps across HIPAA Administrative Safeguards (§164.308), Physical Safeguards (§164.310), and Technical Safeguards (§164.312). Flag missing audit trails, unencrypted ePHI, inadequate access controls, and any patterns suggesting PHI is handled without proper safeguards. Use category "security" and include the HIPAA section reference in the description.
 
 For each project-level issue:
-- category: one of "bug", "security", "performance", "refactoring", "deployment"
+- category: one of "bug", "security", "performance", "refactoring", "deployment", "architecture"
 - severity: "critical", "high", "medium", "low"
 - file: relevant file path or "project-wide"
 - line: null

@@ -167,6 +167,14 @@ The **Architecture** tab shows whether the parts of your application fit togethe
 
 Each finding says why it matters and how to rebuild that part step by step. It goes into the fix plan, the history and the reports, but does not change the risk score or any compliance result. This covers Python, JavaScript and TypeScript, and leaves out tests, scripts and migrations.
 
+With an AI review, Clarix also:
+
+- says in plain words what kind of application it is, how it is built, and whether that makes sense;
+- looks for the same job done in several places, business rules in the user interface, data kept in the memory of one process, calls to other services without a time limit, and parts with too many jobs;
+- gives its opinion on the findings above, with steps for your code. A finding that the AI disputes stays in the report.
+
+An AI finding must name code that was sent, what goes wrong because of it, and a recommendation. Otherwise it is left out. This takes up to six more requests for each AI scan, which count toward the spending limit and the estimate. The verdict rests on the folders and a summary of each file, not on all of the code.
+
 - **Unusual but sound designs:** when a comment in the code explains an import, the finding says **Probably intended** and quotes it. To leave a finding out of later scans, press **This design is intended** and say why. It is stored like a false-positive mark.
 - **Small applications** with fewer than 15 source files get no advice about their structure.
 - **Many findings:** at most the 10 most important ones of each kind are listed, with the number that was left out.
@@ -355,7 +363,7 @@ All backend config lives in `backend/.env`:
 | `CROSS_FILE_CONTEXT_ENABLED` | `true`             | Send the start of imported files, the access checks of routes and the lines that call a file along with it |
 | `CROSS_FILE_CONTEXT_MAX_TOKENS` | `2000`          | Most tokens of imported code for each file |
 | `CROSS_FILE_REVIEW_ENABLED` | `true`              | Compare related code, take a second look, and check earlier AI findings |
-| `TOPIC_REVIEW_TOKENS` | `30000`                   | Code for each of the six topics |
+| `TOPIC_REVIEW_TOKENS` | `30000`                   | Code for each topic, and for each question about the design |
 | `SECOND_LOOK_MAX_FINDINGS` | `50`                 | Most critical and high findings that get a second look |
 | `OLD_FINDINGS_MAX`   | `100`                      | Most earlier AI findings to ask about in one scan |
 | `PLAN_TASKS_PER_REQUEST` | `8`                    | Problems sent to the AI in one request for a fix plan |

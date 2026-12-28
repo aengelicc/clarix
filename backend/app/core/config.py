@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     # again at critical and high findings, and ask about AI findings of earlier
     # scans. See app/services/topic_review.py.
     cross_file_review_enabled: bool = True
-    topic_review_tokens: int = Field(default=30_000, ge=2000, le=150_000)  # of code for each of six topics
+    topic_review_tokens: int = Field(default=30_000, ge=2000, le=150_000)  # of code for each topic and design question
     second_look_max_findings: int = Field(default=50, ge=0)
     old_findings_max: int = Field(default=100, ge=0)
 

@@ -29,10 +29,11 @@ class FakeAI:
     provider = "anthropic"
     model = "claude-sonnet-5-6"
 
-    def __init__(self, topic=None, look=None, old=None, files=None, project=None):
+    def __init__(self, topic=None, look=None, old=None, files=None, project=None, design=None):
         self.topic, self.look, self.old, self.files, self.project = topic, look, old, files, project
         self.topics, self.looks, self.olds, self.contexts = {}, [], [], {}
         self.project_findings = []
+        self.design, self.designs = design, []
 
     def analyze_file(self, path, language, content, frameworks=None, context="", first_line=1, of_lines=None):
         self.contexts[path] = context
@@ -46,6 +47,9 @@ class FakeAI:
             name = re.search(r"All of them are about (.+?)\. Each", system)[1]
             self.topics[name] = user
             return {"issues": self.topic(name, user) if self.topic else []}
+        if "You review the design of one application" in system:
+            self.designs.append((system, user))
+            return self.design(system, user) if self.design else {}
         if system == topic_review._SECOND_LOOK:
             self.looks.append(user)
             return {"answers": self.look(user) if self.look else []}
