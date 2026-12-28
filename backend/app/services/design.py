@@ -42,7 +42,7 @@ def _wrong_way(f: dict[str, Any]) -> Description:
             why=f"Code in {part} cannot be changed, tested or reused without {_and(others)}, and each such import makes the next one easier.",
             effort="small" if len(imports) <= 3 else "medium",
             steps=[
-                f"Check whether {what} belongs in {part}, or whether this file belongs in {_and(others)}.",
+                f"Decide whether {what} should be in {part}, or whether this file should be in {_and(others)}.",
                 f"Move {names[0] if names else 'one of them'} first, and leave an import in the old place so that nothing breaks.",
                 "Change the code that uses it to import from the new place, then remove the import from the old one.",
                 *(["Do the same for the rest."] if len(names) > 1 else []),

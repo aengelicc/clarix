@@ -71,6 +71,8 @@ function routesMarkdown(routes) {
 function designMarkdown(design) {
   let md = `- **Problem:** ${design.title}\n`;
   if (design.why) md += `- **Why it matters:** ${design.why}\n`;
+  if (design.present) md += `- **Now:** ${design.present}\n`;
+  if (design.proposed) md += `- **Proposed:** ${design.proposed}\n`;
   if (design.intended) md += `- **Probably intended:** \`${design.intended_in}\` says: ${design.intended}\n`;
   if (design.steps.length) md += `- **Steps:** ${design.steps.map((step, i) => `(${i + 1}) ${step}`).join(' ')}\n`;
   return md;
@@ -140,6 +142,7 @@ export function generateMarkdown(report) {
     md += `| ${l.language} | ${l.file_count} | ${l.line_count} |\n`;
   });
   const review = report.design_review;
+  if (review?.verdict) md += `\n## Verdict on the design\n\n${review.verdict}\n`;
   if (review?.incomplete) md += `\n**The code map is incomplete.** ${review.missed} imports of the project's own code could not be followed, so design problems can be missing.\n`;
   if (report.code_map) {
     const map = report.code_map;

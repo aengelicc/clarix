@@ -46,6 +46,8 @@ class Design(BaseModel):
     why: str = ""  # what it leads to
     effort: Literal["small", "medium", "large"] | None = None
     steps: list[str] = Field(default_factory=list)  # each one leaves the application working
+    present: str = ""  # the structure in one line, from the AI
+    proposed: str = ""
     intended: str = ""  # a sentence in the code that explains it, so that it is probably meant this way
     intended_in: str = ""  # the file with that sentence
 
@@ -229,6 +231,8 @@ class DesignReview(BaseModel):
     links: int  # imports that could be followed
     missed: int = 0  # imports of the project's own code that could not
     left_out: int = 0  # findings beyond the most important ones of each kind
+    verdict: str = ""  # of the AI, in plain words
+    fits: Literal["yes", "partly", "no", ""] = ""  # whether the design makes sense for the application
 
     @computed_field  # type: ignore[prop-decorator]
     @property

@@ -63,6 +63,12 @@ function DesignDetails({ issue: { design, other_places: places = [] } }) {
         </p>
       )}
       {design.why && <p><strong>Why it matters:</strong> {design.why}</p>}
+      {(design.present || design.proposed) && (
+        <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1">
+          {design.present && <><dt className="font-bold">Now</dt><dd className="break-words">{design.present}</dd></>}
+          {design.proposed && <><dt className="font-bold">Proposed</dt><dd className="break-words">{design.proposed}</dd></>}
+        </dl>
+      )}
       {design.steps.length > 0 && (
         <div>
           <strong>Steps{design.effort && ` (${design.effort} effort)`}</strong>

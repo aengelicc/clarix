@@ -25,7 +25,7 @@ from app.core.models import (
     UncheckedFile,
     WebRoute,
 )
-from app.services import ai_review, topic_review
+from app.services import ai_review, design_review, topic_review
 from app.services.compare import similar_ai_finding
 from app.services.coverage import apply_coverage_to_checklists, fingerprint, finish_coverage, rules_version
 from app.services.external_scanners import Scanner, run_scanners
@@ -207,13 +207,13 @@ class CodeAnalyzer:
         code_map: CodeMap | None = None
         uses: dict[str, list[str]] = {}
         routes: list[WebRoute] = []
-        design_review: DesignReview | None = None
+        design: DesignReview | None = None
         if self.scanners:
             results = run_scanners(
                 repo_path, self.scanners, cancel=self.cancel_event, on_progress=on_progress, **self.scanner_options,
             )
             coverage.scanners, given_to_scanners, code_map = results.runs, results.files, results.code_map
-            uses, routes, design_review = results.uses, results.routes, results.design_review
+            uses, routes, design = results.uses, results.routes, results.design_review
             self._check_cancel()
             for issue in results.issues:
                 external.setdefault(issue.file, []).append(issue)
@@ -246,8 +246,9 @@ class CodeAnalyzer:
             else:
                 code = self._code(repo_path_obj, file_analyses, uses, routes)
                 self._review_per_file(repo_path_obj, candidates, all_issues, coverage, on_progress, code)
-                reviewer = self._review_across_files(code, file_analyses, all_issues, coverage, on_progress, old_findings)
-                synthesis = self._synthesize(file_analyses, all_issues, coverage, on_progress, len(candidates), code_map)
+                reviewer, design = self._review_across_files(
+                    repo_path_obj, code, file_analyses, all_issues, coverage, on_progress, old_findings, code_map, design)
+                synthesis = self._synthesize(file_analyses, all_issues, coverage, on_progress, len(candidates), code_map, design)
                 if reviewer:
                     items = synthesis.get("project_level_issues")
                     topic_review.match_project_findings(reviewer, old_findings, items if isinstance(items, list) else [])
@@ -318,7 +319,7 @@ class CodeAnalyzer:
             **{f"{key}_checklist": entries for key, entries in checklists.items()},
             coverage=coverage,
             code_map=code_map,
-            design_review=design_review,
+            design_review=design,
             routes=routes,
             metadata={
                 "total_files_analyzed": len([f for f in file_analyses if f.analyzed]),
@@ -461,10 +462,11 @@ class CodeAnalyzer:
                     texts[Path(fa.file_path).as_posix()] = content
         return topic_review.Code(texts, uses, routes)
 
-    def _review_across_files(self, code, file_analyses, all_issues, coverage, on_progress, old_findings) -> topic_review.Reviewer | None:
+    def _review_across_files(self, repo_path_obj, code, file_analyses, all_issues, coverage, on_progress, old_findings, code_map, design,
+                             ) -> tuple[topic_review.Reviewer | None, DesignReview | None]:
         """What needs more than one file. See `topic_review`. The files that were reviewed stay those of the review before."""
         if not self.cross_file_review or not any(fa.ai_status == "reviewed" for fa in file_analyses):
-            return None
+            return None, design
         assert self.llm is not None
         reviewer = topic_review.Reviewer(
             self.llm, code, coverage.ai, concurrency=self.ai_concurrency, on_progress=on_progress, describe_error=describe_ai_error,
@@ -486,13 +488,19 @@ class CodeAnalyzer:
 
         add(topic_review.compare_topics(reviewer, self.topic_tokens, get_framework_block(self.frameworks)))
         self._check_cancel()
+        structure = describe_structure(code_map, all_issues) if code_map else ""
+        docs = design_review.documents(file_analyses, lambda path: read_file_content(repo_path_obj / path))
+        found, design = design_review.review_design(
+            reviewer, file_analyses, all_issues, structure, docs, self.topic_tokens, design, code_map)
+        add(found)
+        self._check_cancel()
         add(topic_review.check_old_findings(
             reviewer, old_findings, all_issues, {path: fa.sha256 for path, fa in by_path.items()}, self.old_findings_max,
             everything=self.ai_scope == "all"))
         self._check_cancel()
         topic_review.second_look(reviewer, all_issues, self.second_look_max)
         self._check_cancel()
-        return reviewer
+        return reviewer, design
 
     def _ask_ai(self, repo_path_obj, fa: FileAnalysis, code: topic_review.Code) -> tuple[str, dict, str]:
         """Send one file, in parts if it is long. Returns its AI status, what was found, and what went wrong.
@@ -602,7 +610,7 @@ class CodeAnalyzer:
             elif status == "failed":
                 fa.ai_status, fa.skip_reason = "failed", problem
 
-    def _synthesize(self, file_analyses, all_issues, coverage, on_progress, total, code_map) -> dict:
+    def _synthesize(self, file_analyses, all_issues, coverage, on_progress, total, code_map, design=None) -> dict:
         assert self.llm is not None
         reviewed = [fa for fa in file_analyses if fa.ai_status == "reviewed"]
         if not reviewed:
@@ -628,7 +636,12 @@ class CodeAnalyzer:
             key=lambda x: (-SEVERITY_ORDER.index(x.severity.value), x.category.value)
         )[:25]
         try:
-            structure = {"structure": describe_structure(code_map, all_issues)} if code_map else {}
+            known = describe_structure(code_map, all_issues) if code_map else ""
+            if design and design.verdict:
+                titles = "".join(f"\n- {i.design.title}" for i in all_issues if i.design and i.area == "app")
+                known += (f"\n\nThe design was reviewed separately, so do not report problems with the structure again. The verdict: "
+                          f"{design.verdict}\nFindings:{titles or ' none'}")
+            structure = {"structure": known} if known else {}
             result = self.llm.synthesize_project(
                 file_summaries, representative, frameworks=self.frameworks, **structure,
             )

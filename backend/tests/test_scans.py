@@ -195,7 +195,7 @@ def test_cancelled_scan_keeps_the_replies_it_has(client, repo, provider):
     _resume(client, scan_id)
     _wait(client, scan_id)
     assert not paid & set(provider.sent)
-    assert len(provider.sent) == 5  # four files and the architecture review
+    assert len(provider.sent) == 6  # four files, the design and the summary
 
 
 def test_failed_ai_files_can_be_resumed(client, repo, provider):

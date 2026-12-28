@@ -50,7 +50,7 @@ MODELS = {
 _PROMPT_TOKENS = 1000
 _LINE_NUMBERS_AND_CODE = 1.4  # tokens for each token that estimate_tokens() counts
 _REPLY_TOKENS = 2000
-_TOPICS = 6  # see topic_review.ALL_TOPICS
+_TOPICS = 12  # see topic_review.ALL_TOPICS and design_review
 _SECOND_LOOK_TOKENS = 6000  # of code, more or less
 
 LIMIT_REACHED = "the spending limit was reached"
