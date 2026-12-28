@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.core.areas import left_out_of_ai
 from app.core.config import settings
-from app.core.models import SEVERITY_ORDER, Category, FileAnalysis, ProjectReport, Severity
+from app.core.models import SEVERITY_ORDER, AnalyzeRequest, Category, FileAnalysis, ProjectReport, Severity
 
 # Change this with the review prompt. Saved replies to another prompt are not used.
 PROMPT_VERSION = 3
@@ -52,6 +52,7 @@ _LINE_NUMBERS_AND_CODE = 1.4  # tokens for each token that estimate_tokens() cou
 _REPLY_TOKENS = 2000
 _TOPICS = 12  # see topic_review.ALL_TOPICS and design_review
 _SECOND_LOOK_TOKENS = 6000  # of code, more or less
+BUNDLE_TOKENS = 150_000  # of code in the one request of bundle mode, which leaves room for the prompt and the reply
 
 LIMIT_REACHED = "the spending limit was reached"
 
@@ -202,20 +203,66 @@ def _across_files(report: ProjectReport, files: list[FileAnalysis]) -> tuple[boo
     return not known or bool(left), topics, [_SECOND_LOOK_TOKENS] * min(requests, settings.second_look_max_findings)
 
 
-def estimate(report: ProjectReport, provider: str, default_model: str) -> AIReviewEstimate:
-    everything = [fa for fa in report.file_analyses if fa.analyzed]
-    app = wanted(everything)
-    readable = [fa for fa in app if not _too_large(fa, settings.max_file_size_kb)]
+class RescanEstimate(BaseModel):
+    """What scanning the same code again with the same settings can cost."""
+    uses_ai: bool
+    provider: str = ""
+    model: str = ""
+    max_cost_usd: float | None = None  # the limit of the earlier scan
+    price_known: bool = False
+    saved_replies: bool = False  # code that has not changed is not paid for again
+    # If nothing is reused. None when there is no report to count from.
+    files: int | None = None
+    requests: int | None = None
+    cost_usd: float | None = None
+
+
+def _replies_kept(report: ProjectReport) -> bool:
+    return settings.llm_cache_enabled and (
+        datetime.now(UTC) - timedelta(seconds=settings.llm_cache_ttl_seconds) < _date(report.generated_at))
+
+
+def estimate_rescan(report: ProjectReport | None, request: AnalyzeRequest, provider: str, model: str) -> RescanEstimate:
+    """For a scan with AI. Counts from the earlier report, as if no reply could be reused."""
+    found = RescanEstimate(uses_ai=True, provider=provider, model=model, max_cost_usd=request.max_cost_usd,
+                           price_known=price(model) is not None)
+    if report is None:
+        return found
+    found.saved_replies = (_replies_kept(report) and report.metadata.get("llm_model") == model
+                           and report.metadata.get("ai_prompt") == (None if request.analysis_mode == "bundle" else PROMPT_VERSION))
+    everything = request.ai_scope == "all"
+    max_kb, max_files = request.max_file_size_kb or settings.max_file_size_kb, request.max_files or settings.max_files
+    if request.analysis_mode == "bundle":
+        fits = [fa.token_count for fa in wanted(report.file_analyses, everything)
+                if fa.token_count <= settings.max_file_tokens and not _too_large(fa, max_kb)][:max_files]
+        found.files, found.requests = len(fits), 1 if fits else 0
+        found.cost_usd = estimated_cost(model, min(sum(fits), BUNDLE_TOKENS) + _PROMPT_TOKENS, 1) if fits else 0
+        return found
+    as_new = report.model_copy(update={
+        "metadata": {**report.metadata, "ai_prompt": None},
+        "file_analyses": [fa.model_copy(update={"issues": [i.model_copy(update={"second_look": None}) for i in fa.issues]})
+                          for fa in report.file_analyses],
+    })
+    option = estimate(as_new, provider, model, everything=everything, max_kb=max_kb, max_files=max_files).options[0]
+    found.files, found.requests, found.cost_usd = option.files, option.requests, option.cost_usd
+    return found
+
+
+def estimate(report: ProjectReport, provider: str, default_model: str, *, everything: bool = False,
+             max_kb: int | None = None, max_files: int | None = None) -> AIReviewEstimate:
+    """`everything` adds tests, documentation and data. `max_files` limits the files that are read one by one."""
+    analyzed = [fa for fa in report.file_analyses if fa.analyzed]
+    app = wanted(analyzed, everything)
+    readable = [fa for fa in app if not _too_large(fa, max_kb or settings.max_file_size_kb)]
     ai = report.coverage.ai if report.coverage else None
-    fresh = datetime.now(UTC) - timedelta(seconds=settings.llm_cache_ttl_seconds) < _date(report.generated_at)
-    reusable = (settings.llm_cache_enabled and fresh and report.metadata.get("ai_prompt") == PROMPT_VERSION)
+    reusable = _replies_kept(report) and report.metadata.get("ai_prompt") == PROMPT_VERSION
 
     left, topics, looks = _across_files(report, readable)
     options = []
     for choice in models(provider, default_model):
         model = choice.model
         current = reusable and report.metadata.get("llm_model") == model
-        rest = [fa for fa in readable if not (current and fa.ai_status == "reviewed")]
+        rest = [fa for fa in readable if not (current and fa.ai_status == "reviewed")][:max_files]
         requests = sum(-(-fa.token_count // settings.max_file_tokens) for fa in rest)
         factor = 1.3 if _is_new(model) else 1
         reply = _REPLY_TOKENS * (1.5 if _is_new(model) else 1)
@@ -233,7 +280,7 @@ def estimate(report: ProjectReport, provider: str, default_model: str) -> AIRevi
         ))
     return AIReviewEstimate(
         files=len(readable), files_reviewed=sum(fa.ai_status == "reviewed" for fa in readable),
-        left_out=count_left_out(everything), too_large=len(app) - len(readable),
+        left_out={} if everything else count_left_out(analyzed), too_large=len(app) - len(readable),
         across_files_left=left and any(fa.ai_status == "reviewed" for fa in readable), options=options,
     )
 

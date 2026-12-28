@@ -39,9 +39,6 @@ from app.services.scanner_common import scan_rules, track_file_scan
 from app.services.security import check_dependencies
 from app.services.weaknesses import SEVERITY_POLICY, merge_duplicates
 
-# Leave ~15k for system prompt and 16k for output; rest is code content
-_BUNDLE_TOKEN_BUDGET = 150_000
-
 # Stop AI review after this many failed calls in a row (bad key, provider down).
 _MAX_CONSECUTIVE_AI_FAILURES = 5
 _REQUEST_FAILED = "AI request failed"
@@ -660,7 +657,7 @@ class CodeAnalyzer:
         assert self.llm is not None
         sent: dict[str, FileAnalysis] = {}
         bundle_files = []
-        budget = _BUNDLE_TOKEN_BUDGET
+        budget = ai_review.BUNDLE_TOKENS
         for fa in sorted(candidates, key=lambda fa: (not fa.issues, fa.token_count)):
             if fa.token_count > budget:
                 self._skip_ai(fa, "did not fit in the AI bundle")

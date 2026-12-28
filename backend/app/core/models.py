@@ -356,6 +356,14 @@ class ResumeRequest(BaseModel):
     api_key: str | None = None
 
 
+class RescanRequest(ResumeRequest):
+    """A scan with AI costs money, so scanning again needs `confirm_cost`, or `without_ai`."""
+    confirm_cost: bool = False
+    without_ai: bool = False
+    # Leave it out to keep the limit of the earlier scan. null means no limit.
+    max_cost_usd: float | None = Field(None, gt=0)
+
+
 class AIReviewRequest(ResumeRequest):
     """Review the application code that has no AI review yet."""
     llm_provider: Literal["anthropic", "openai"]
