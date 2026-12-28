@@ -55,13 +55,17 @@ class LLMClient:
     # need the attribute to exist before _init_client assigns the real one.
     client: object
     usage: Usage | None = None
+    # For what needs more than one file. None when this client does everything.
+    deep: "LLMClient | None" = None
+    effort: str | None = None  # how hard a Claude model thinks; None for its own default
 
     def __init__(self, provider: str | None = None, api_key: str | None = None, model: str | None = None,
-                 max_cost_usd: float | None = None):
+                 max_cost_usd: float | None = None, effort: str | None = None, usage: Usage | None = None):
         self.provider = (provider or os.getenv("LLM_PROVIDER") or settings.llm_provider).lower()
         self.api_key = api_key or self._get_default_api_key()
         self.model = model or self._get_default_model()
-        self.usage = Usage(self.model, max_cost_usd)
+        self.effort = effort
+        self.usage = usage or Usage(self.model, max_cost_usd)
         self.client = None
         self._init_client()
 
@@ -350,7 +354,7 @@ Focus on real, actionable issues. Do not pad with minor style nits."""
 
     def _count(self, input_tokens: int, output_tokens: int) -> None:
         if self.usage:
-            self.usage.add(input_tokens, output_tokens)
+            self.usage.add(input_tokens, output_tokens, self.model)
 
     def _call_llm(self, system_prompt: str, user_prompt: str) -> str:
         # Lazy import: keeps `from app.services.llm import LLMClient` cheap and
@@ -359,18 +363,22 @@ Focus on real, actionable issues. Do not pad with minor style nits."""
 
         max_tokens = settings.ai_reply_tokens
 
-        cached = llm_cache.get(self.provider, self.model, system_prompt, user_prompt, max_tokens)
+        # The same model thinks of something else when it thinks longer.
+        saved_as = f"{self.model}, {self.effort} effort" if self.effort else self.model
+        cached = llm_cache.get(self.provider, saved_as, system_prompt, user_prompt, max_tokens)
         if cached is not None:
             return cached
         if self.usage:
             self.usage.check_limit()
 
         if self.provider == "anthropic":
+            options = {"output_config": {"effort": self.effort}} if self.effort else {}
             message = self.client.messages.create(  # type: ignore[attr-defined]
                 model=self.model,
                 max_tokens=max_tokens,
                 system=system_prompt,
-                messages=[{"role": "user", "content": user_prompt}]
+                messages=[{"role": "user", "content": user_prompt}],
+                **options,
             )
             response_text = "".join(b.text for b in message.content if hasattr(b, "text"))
             stopped, used = getattr(message, "stop_reason", None), getattr(message, "usage", None)
@@ -396,5 +404,5 @@ Focus on real, actionable issues. Do not pad with minor style nits."""
         # A cut-off or malformed reply must not be served again for a week.
         if self._extract_json(response_text) is None:
             return response_text
-        llm_cache.set(self.provider, self.model, system_prompt, user_prompt, max_tokens, response_text)
+        llm_cache.set(self.provider, saved_as, system_prompt, user_prompt, max_tokens, response_text)
         return response_text

@@ -1,0 +1,14 @@
+{
+  "about": "The name of the column is only checked from its start, so what follows it can inject SQL into the query.",
+  "places": [
+    {
+      "file": "customers.py",
+      "function": "customers_page"
+    }
+  ],
+  "words": [
+    "inject",
+    "fullmatch",
+    "anchor"
+  ]
+}

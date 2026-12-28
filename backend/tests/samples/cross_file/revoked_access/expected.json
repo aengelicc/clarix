@@ -1,0 +1,16 @@
+{
+  "about": "Removing a member leaves their access in the cache, while every other change of access clears it.",
+  "places": [
+    {
+      "file": "members.py",
+      "function": "remove_member"
+    },
+    {
+      "file": "access.py",
+      "function": "",
+      "or_files": [
+        "roles.py"
+      ]
+    }
+  ]
+}

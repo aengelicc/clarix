@@ -1,0 +1,17 @@
+{
+  "about": "Confirming a new email address looks at the token without using it up, so the link keeps working, while the other links work once.",
+  "places": [
+    {
+      "file": "emailChange.js",
+      "function": "confirmEmail"
+    },
+    {
+      "file": "tokens.js",
+      "function": "",
+      "or_files": [
+        "passwordReset.js",
+        "invitations.js"
+      ]
+    }
+  ]
+}

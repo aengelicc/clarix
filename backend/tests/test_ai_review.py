@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.areas import area, left_out_of_ai
+from app.core.config import settings
 from app.core.models import AnalyzeRequest
 from app.main import app
 from app.services import ai_review, llm_cache, rules_store, scans
@@ -199,7 +200,7 @@ def test_the_estimate_covers_only_what_is_left(tmp_path):
     report = _scan(tmp_path, _client(), "per_file", max_ai_files=2)
     found = ai_review.estimate(report, "anthropic", "claude-sonnet-5-6")
     assert (found.files, found.files_reviewed, found.left_out) == (6, 2, {"tests": 1})
-    by_model = {o.model: o for o in found.options}
+    by_model = {o.model: o for o in found.options if not o.deep_model}
     assert by_model["claude-sonnet-5-6"].current and by_model["claude-sonnet-5-6"].files == 4
     assert by_model["claude-haiku-5-5"].files == 6  # another model has no saved replies
     assert 0 < by_model["claude-haiku-5-5"].cost_usd < by_model["claude-opus-5-6"].cost_usd
@@ -217,12 +218,86 @@ def test_continuing_the_ai_review_reads_the_rest(tmp_path, monkeypatch):
     body = {"llm_provider": "anthropic", "llm_model": "claude-haiku-5-5", "api_key": "secret", "max_cost_usd": 3}
     assert client.post(f"/api/scans/{first}/ai-review", json=body).status_code == 202
     _wait(first)
-    assert made[-1] == ("anthropic", "secret", "claude-haiku-5-5", 3)
+    assert made[-1] == ("anthropic", "secret", "claude-haiku-5-5", 3, None)
     assert client.get(f"/api/scans/{first}/ai-review").json()["files_reviewed"] == 4
     saved = scans.get_request(first)
     assert (saved.llm_model, saved.api_key) == ("claude-haiku-5-5", None)
     models = client.get("/api/ai-models?provider=anthropic").json()
     assert "claude-haiku-5-5" in [m["model"] for m in models]
+
+
+# --- two models -------------------------------------------------------------------
+
+HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-6"
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """What each request to the AI asked for, with a stand-in for the service."""
+    requests = []
+
+    def create(**request):
+        requests.append(request)
+        about_a_file = "File: " in request["messages"][0]["content"][:10]
+        reply = _ok({**FINDING, "category": "security", "line": 1}) if about_a_file else {}
+        return SimpleNamespace(content=[SimpleNamespace(text=json.dumps(reply))], stop_reason="end_turn",
+                               usage=SimpleNamespace(input_tokens=100_000, output_tokens=10_000))
+    fake = SimpleNamespace(messages=SimpleNamespace(create=create))
+    monkeypatch.setattr("app.services.llm.LLMClient._init_client", lambda self: setattr(self, "client", fake))
+    return requests
+
+
+def test_a_stronger_model_does_what_needs_more_than_one_file(tmp_path, sent):
+    _write(tmp_path, 3)
+    report = _scan(tmp_path, build_llm("anthropic", "k", HAIKU, 10, SONNET), "per_file", cross_file_review=True)
+    of = {m: [r for r in sent if r["model"] == m] for m in (HAIKU, SONNET)}
+    assert len(of[HAIKU]) == 3 and all(r["messages"][0]["content"].startswith("File: ") for r in of[HAIKU])
+    asked = " ".join(r["system"] for r in of[SONNET])
+    assert "Decide for each finding" in asked and "architecture and deployment readiness" in asked  # second look, architecture
+    assert not any(r["messages"][0]["content"].startswith("File: ") for r in of[SONNET])
+    ai = report.coverage.ai
+    n = len(of[SONNET])
+    assert [(m.model, m.requests) for m in ai.models] == [(HAIKU, 3), (SONNET, n)]
+    assert ai.requests == 3 + n and ai.cost_usd == pytest.approx(3 * 0.015 + n * 0.3)
+    assert (report.metadata["llm_model"], report.metadata["llm_deep_model"]) == (HAIKU, SONNET)
+    assert f"with {HAIKU} for single files and {SONNET} for the deeper checks" in build_audit_report(report)
+    # The estimate reuses the replies only for the same two models.
+    options = ai_review.estimate(report, "anthropic", SONNET).options
+    assert [(o.model, o.deep_model) for o in options if o.current] == [(HAIKU, SONNET)]
+    assert next(o for o in options if (o.model, o.deep_model) == (HAIKU, None)).files == 0
+
+
+def test_both_models_share_the_spending_limit(tmp_path, sent):
+    _write(tmp_path, 2)
+    # Two files cost $0.03 with Haiku, and one request to Sonnet costs $0.30.
+    ai = _scan(tmp_path, build_llm("anthropic", "k", HAIKU, 0.2, SONNET), "per_file", cross_file_review=True).coverage.ai
+    assert [m.requests for m in ai.models] == [2, 1]
+    assert "spending limit" in ai.architecture_error
+    with pytest.raises(ScanError, match="price of some-model"):
+        build_llm("anthropic", "k", HAIKU, 1, "some-model")
+
+
+def test_one_model_does_everything_unless_there_is_a_second(monkeypatch, sent):
+    assert build_llm("anthropic", "k").deep is None
+    monkeypatch.setattr(settings, "anthropic_model", HAIKU)
+    monkeypatch.setattr(settings, "anthropic_deep_model", SONNET)
+    assert build_llm("anthropic", "k").deep.model == SONNET
+    assert build_llm("anthropic", "k", HAIKU).deep is None  # named in the request, so for everything
+    assert build_llm("anthropic", "k", SONNET, None, SONNET).deep is None
+    assert [(m.model, m.deep_model) for m in ai_review.models("anthropic", HAIKU, SONNET)][:2] == [(HAIKU, SONNET), (HAIKU, None)]
+
+
+def test_effort_is_for_single_files_only(tmp_path, monkeypatch, sent):
+    _write(tmp_path, 1)
+    monkeypatch.setattr(settings, "anthropic_file_effort", "high")
+    report = _scan(tmp_path, build_llm("anthropic", "k", HAIKU), "per_file", cross_file_review=True)
+    assert [r.get("output_config") for r in sent][:2] == [{"effort": "high"}, None]
+    assert [m.model for m in report.coverage.ai.models] == [HAIKU]
+    assert f"with {HAIKU} (high effort)" in build_audit_report(report)
+    monkeypatch.setattr(settings, "anthropic_file_effort", "")
+    before = len(sent)
+    _scan(tmp_path, build_llm("anthropic", "k", HAIKU), "per_file", cross_file_review=True)
+    assert len(sent) == before + 1  # only the reply about the file cannot be used again
 
 
 def _wait(scan_id):

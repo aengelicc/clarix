@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { requestJson } from '../lib/api';
+import { modelKey } from '../lib/models';
 
 const KINDS = { tests: 'test', docs: 'documentation', data: 'JSON and XML' };
 
@@ -32,6 +33,7 @@ export function aiReviewSummary(coverage) {
     leftOut.length > 0 && `Left out of the AI review on purpose: ${leftOut.join(', ')} files. The rules and scanners did check them.`,
     acrossFiles(ai),
     ai.requests > 0 && `This scan used ${count(ai.requests, 'AI request')}, ${ai.input_tokens.toLocaleString()} input and ${ai.output_tokens.toLocaleString()} output tokens (${dollars(ai.cost_usd)}).`,
+    ai.models?.length > 1 && `${ai.models.map((m) => `${m.model}: ${count(m.requests, 'request')}, ${dollars(m.cost_usd)}`).join('. ')}.`,
   ].filter(Boolean).join(' ');
 }
 
@@ -52,7 +54,7 @@ export default function AIReview({ scanId, coverage, config, onContinue }) {
       .then((found) => {
         if (!current) return;
         setEstimate(found);
-        setModel((found.options.find((o) => o.current) || found.options[0]).model);
+        setModel(modelKey(found.options.find((o) => o.current) || found.options[0]));
       })
       .catch((e) => current && setError(e.message));
     return () => { current = false; };
@@ -61,12 +63,12 @@ export default function AIReview({ scanId, coverage, config, onContinue }) {
   if (error) return <p role="alert" className="card text-sm text-red-700">The AI review estimate did not load: {error}</p>;
   if (!estimate || !estimate.files) return null;
 
-  const choice = estimate.options.find((o) => o.model === model);
+  const choice = estimate.options.find((o) => modelKey(o) === model);
   const used = aiReviewSummary(coverage);
   const filesLeft = estimate.files_reviewed < estimate.files;
   const start = async () => {
     setStarting(true);
-    await onContinue({ llm_provider: provider, llm_model: model, max_cost_usd: Number(limit) || null });
+    await onContinue({ llm_provider: provider, llm_model: choice.model, llm_deep_model: choice.deep_model, max_cost_usd: Number(limit) || null });
     setStarting(false);
   };
 
@@ -92,7 +94,7 @@ export default function AIReview({ scanId, coverage, config, onContinue }) {
               Model
               <select value={model} onChange={(e) => setModel(e.target.value)} className="input-field mt-1 text-sm">
                 {estimate.options.map((o) => (
-                  <option key={o.model} value={o.model}>
+                  <option key={modelKey(o)} value={modelKey(o)}>
                     {o.label}: {count(o.files, 'file')}, {dollars(o.cost_usd)}
                   </option>
                 ))}

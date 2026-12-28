@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Search, Folder, Loader2, Settings2, KeyRound, FolderOpen } from 'lucide-react';
 import { apiFetch, getAccessToken, requestJson, setAccessToken } from '../lib/api';
+import { modelKey } from '../lib/models';
 
 export default function InputForm({ config, setConfig, onAnalyze, onTokenChange, loading }) {
   const [sourceType, setSourceType] = useState('github');
@@ -17,7 +18,7 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
     requestJson(`/ai-models?provider=${config.llm_provider}`).then((m) => current && setModels(m)).catch(() => {});
     return () => { current = false; };
   }, [showSettings, config.llm_provider]);
-  const model = models.find((m) => m.model === config.llm_model) || models[0];
+  const model = models.find((m) => config.llm_model && modelKey(m) === modelKey({ model: config.llm_model, deep_model: config.llm_deep_model })) || models[0];
 
   const handleBrowse = async () => {
     setBrowsing(true);
@@ -41,6 +42,7 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
       max_files: config.max_files || null,
       max_file_size_kb: config.max_file_size_kb || null,
       llm_model: config.llm_model || null,
+      llm_deep_model: config.llm_deep_model || null,
       max_cost_usd: Number(config.max_cost_usd) || null,
     });
   };
@@ -185,7 +187,7 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
                       <button
                         key={p}
                         type="button"
-                        onClick={() => setConfig({ ...config, llm_provider: p, api_key: '', llm_model: '', max_cost_usd: '' })}
+                        onClick={() => setConfig({ ...config, llm_provider: p, api_key: '', llm_model: '', llm_deep_model: '', max_cost_usd: '' })}
                         className={`px-3 py-1 rounded text-xs font-medium transition-all ${
                           config.llm_provider === p
                             ? 'bg-white text-blue-600 shadow-sm'
@@ -262,11 +264,14 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
                   <label htmlFor="ai-model" className="block text-xs font-medium text-slate-700 mb-1">Model</label>
                   <select
                     id="ai-model"
-                    value={model?.model || ''}
-                    onChange={(e) => setConfig({ ...config, llm_model: e.target.value, max_cost_usd: '' })}
+                    value={model ? modelKey(model) : ''}
+                    onChange={(e) => {
+                      const chosen = models.find((m) => modelKey(m) === e.target.value);
+                      setConfig({ ...config, llm_model: chosen.model, llm_deep_model: chosen.deep_model || '', max_cost_usd: '' });
+                    }}
                     className="input-field"
                   >
-                    {models.map((m) => <option key={m.model} value={m.model}>{m.label}</option>)}
+                    {models.map((m) => <option key={modelKey(m)} value={modelKey(m)}>{m.label}</option>)}
                   </select>
                 </div>
                 <div>
@@ -283,6 +288,10 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
                   />
                 </div>
               </div>
+              <p className="mt-3 text-xs text-slate-500">
+                The deeper checks compare code across files, judge the design and take a second look at serious findings. A second,
+                stronger model does those when you pick a pair. In Bundle AI mode, the first model does everything.
+              </p>
               <label className="flex items-start gap-2 mt-3 cursor-pointer">
                 <input
                   type="checkbox"

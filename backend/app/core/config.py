@@ -1,5 +1,6 @@
 """Application configuration via environment variables."""
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings
@@ -13,6 +14,14 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o"
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-sonnet-5-6"
+    # A second, stronger model for the parts of an AI review that need more than
+    # one file, the second look at serious findings, and fix plans. When empty,
+    # the model above does everything.
+    openai_deep_model: str = ""
+    anthropic_deep_model: str = ""
+    # How hard a Claude model thinks about each single file: low, medium, high,
+    # xhigh or max. When empty, the model's own default. Not for Claude Haiku 4.5.
+    anthropic_file_effort: Literal["low", "medium", "high", "xhigh", "max", ""] = ""
     github_pat: str | None = None
 
     # When set, all API endpoints require "Authorization: Bearer <token>".

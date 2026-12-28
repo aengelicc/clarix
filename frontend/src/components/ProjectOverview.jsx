@@ -104,6 +104,9 @@ export default function ProjectOverview({ report }) {
           <div>
             <p className="text-slate-500">Model</p>
             <p className="font-medium text-slate-900">{report.metadata?.llm_model}</p>
+            {report.metadata?.llm_deep_model && (
+              <p className="text-xs text-slate-500">Deeper checks: {report.metadata.llm_deep_model}</p>
+            )}
           </div>
           {report.metadata?.commit && (
             <div>

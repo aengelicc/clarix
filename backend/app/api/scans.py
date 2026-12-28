@@ -15,7 +15,7 @@ from app.services.audit_report import build_audit_report
 from app.services.compare import Comparison, compare, findings, load_report
 from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
 from app.services.load_test import LOCAL_HOSTS, LoadTestError, LoadTestRequest, check_hosts, hosts_from_settings
-from app.services.pipeline import ScanError, build_llm, check_request, server_model
+from app.services.pipeline import ScanError, build_llm, check_request, server_deep_model, server_model
 
 router = APIRouter()
 
@@ -102,14 +102,14 @@ def rescan(scan_id: str, keys: ResumeRequest, http_request: Request):
 @router.get("/ai-models", response_model=list[AIModel])
 def list_ai_models(provider: Literal["anthropic", "openai"]):
     """The models to choose from, starting with the server's own."""
-    return models(provider, server_model(provider))
+    return models(provider, server_model(provider), server_deep_model(provider))
 
 
 @router.get("/scans/{scan_id}/ai-review", response_model=AIReviewEstimate)
 def estimate_ai_review(scan_id: str, provider: Literal["anthropic", "openai"] | None = None):
     """What it takes to have an AI review the application code that it has not reviewed yet. Costs nothing."""
     name = provider or ("anthropic" if settings.llm_provider.lower() == "anthropic" else "openai")
-    return estimate(_report(scan_id), name, server_model(name))
+    return estimate(_report(scan_id), name, server_model(name), server_deep_model(name))
 
 
 @router.post("/scans/{scan_id}/ai-review", response_model=ScanSummary, status_code=202)
@@ -160,6 +160,7 @@ def make_ai_plan(scan_id: str, body: PlanRequest):
     try:
         plan = build_plan(report, body.framework)
         llm = build_llm(body.llm_provider, body.api_key)
+        llm = llm.deep or llm
     except (ScanError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     plan = add_ai_steps(plan, report, llm)
