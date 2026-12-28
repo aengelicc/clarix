@@ -1,6 +1,5 @@
 """File system utilities."""
 import os
-import tempfile
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -8,7 +7,8 @@ from pathlib import Path
 
 import pathspec
 
-from app.services.processes import ProcessError, execute, find_program
+from app.services.git_info import in_checkout, run_git
+from app.services.processes import ProcessError
 
 CODE_EXTENSIONS = {
     ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs", ".cpp", ".c", ".h",
@@ -90,30 +90,13 @@ def _is_program(path: Path) -> bool:
 
 
 def tracked_files(root: Path) -> set[str] | None:
-    """The files under `root` that git tracks, or None when it is not in a git checkout. Raises ProcessError.
-
-    The checkout is untrusted, and git runs programs that its settings name.
-    Listing files needs none of them, so they are turned off.
-    """
-    if not any((folder / ".git").exists() for folder in (root, *root.parents)):
+    """The files under `root` that git tracks, or None when it is not in a git checkout. Raises ProcessError."""
+    if not in_checkout(root):
         return None
-    git = find_program("git")
-    if not git:
-        raise ProcessError("git is not installed")
-    with tempfile.TemporaryDirectory(prefix="clarix_git_", ignore_cleanup_errors=True) as work:
-        out = Path(work) / "files"
-        try:
-            code = execute(
-                # In Docker the mounted folder belongs to another user, which git refuses by default.
-                [git, "-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "--cached", "-z"],
-                Path(work), 120, None, output=out,
-                extra_env={"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
-            )
-        except OSError as e:
-            raise ProcessError(f"it could not be started ({type(e).__name__})") from None
-        if code:
-            raise ProcessError(f"exit code {code}")
-        return {os.fsdecode(name) for name in out.read_bytes().split(b"\0") if name}
+    code, output = run_git(root, "ls-files", "--cached", "-z")
+    if code:
+        raise ProcessError(f"exit code {code}")
+    return {os.fsdecode(name) for name in output.split(b"\0") if name}
 
 
 class Selection:

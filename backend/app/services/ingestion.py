@@ -4,12 +4,14 @@ import logging
 import os
 import shutil
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
 
 from git import Repo
 
 from app.services.database import clones_dir
+from app.services.git_info import Checkout, read_checkout
 
 log = logging.getLogger(__name__)
 
@@ -122,14 +124,14 @@ class RepoIngestor:
     temp_clone_path: str | None
     source_type: str | None
     repo_name: str | None
-    commit: str | None
+    checkout: Checkout
 
     def __init__(self, github_pat: str | None = None):
         self.github_pat = github_pat
         self.temp_clone_path = None
         self.source_type = None
         self.repo_name = None
-        self.commit = None
+        self.checkout = Checkout()
 
     def ingest(self, source: str) -> tuple:
         if is_remote(source):
@@ -137,12 +139,12 @@ class RepoIngestor:
             self.repo_name = urlparse(source.strip()).path.strip("/").removesuffix(".git") or "unknown_repo"
             self.temp_clone_path = clone_repo(source, self.github_pat)
             repo_path = self.temp_clone_path
-            with Repo(repo_path) as repo:
-                self.commit = repo.head.commit.hexsha if repo.head.is_valid() else None
+            self.checkout = replace(read_checkout(Path(repo_path)), uncommitted=False)  # nobody works in a clone
         else:
             self.source_type = "local"
             repo_path = validate_local_path(source)
             self.repo_name = Path(repo_path).name
+            self.checkout = read_checkout(Path(repo_path))
         return repo_path, self.source_type, self.repo_name
 
     def cleanup(self):

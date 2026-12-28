@@ -9,12 +9,11 @@ from app.core.auth import is_local_request
 from app.core.config import settings
 from app.core.fp_models import FindingMark, FPMark
 from app.core.models import AIReviewRequest, AnalyzeRequest, PlanRequest, ProjectReport, ResumeRequest, ScanSummary
-from app.services import fp_store, load_jobs, scans
+from app.services import fp_store, history, load_jobs, projects, scans
 from app.services.ai_review import AIModel, AIReviewEstimate, estimate, models
 from app.services.audit_report import build_audit_report
 from app.services.compare import Comparison, compare, findings, load_report
 from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
-from app.services.ingestion import project_key
 from app.services.load_test import LOCAL_HOSTS, LoadTestError, LoadTestRequest, check_hosts, hosts_from_settings
 from app.services.pipeline import ScanError, build_llm, check_request, server_model
 
@@ -97,7 +96,7 @@ def rescan(scan_id: str, keys: ResumeRequest, http_request: Request):
     request = scans.get_request(scan_id)
     if not request:
         raise HTTPException(status_code=404, detail="Scan not found.")
-    return start_scan(request.model_copy(update=keys.model_dump()), http_request)
+    return start_scan(request.model_copy(update={**keys.model_dump(), "label": None}), http_request)
 
 
 @router.get("/ai-models", response_model=list[AIModel])
@@ -211,13 +210,13 @@ def get_audit_report(scan_id: str, baseline: str | None = None, framework: str |
 @router.get("/scans/{scan_id}/false-positives", response_model=list[FPMark])
 def list_false_positives(scan_id: str):
     """The marks that the next scan of this code will apply."""
-    return [FPMark(**m) for m in fp_store.list_marks(project_key(_source(scan_id)))]
+    return [FPMark(**m) for m in fp_store.list_marks(projects.keys(_get(scan_id).project_id))]
 
 
 @router.post("/scans/{scan_id}/false-positives", response_model=FPMark, status_code=201)
 def mark_false_positive(scan_id: str, body: FindingMark):
     """Leave a finding out of later scans of this code. They still list it, with the reason."""
-    source = _source(scan_id)
+    scan = _get(scan_id)
     matches = [i for i in findings(_report(scan_id))
                if (i.file, i.rule_id, i.description) == (body.file, body.rule_id, body.description)
                and body.line_hash in (None, i.line_hash)]
@@ -229,11 +228,13 @@ def mark_false_positive(scan_id: str, body: FindingMark):
         raise HTTPException(status_code=400, detail="This finding has no line to recognise, so mark the whole file.")
     if by_line and len({i.line_hash for i in matches}) > 1:
         raise HTTPException(status_code=400, detail="Several lines have this finding. Send the line_hash of one of them.")
-    return FPMark(**fp_store.add_mark(
-        body.file, reason=body.reason, rule_id=body.rule_id, project=project_key(source),
+    mark = fp_store.add_mark(
+        body.file, reason=body.reason, rule_id=body.rule_id, project=projects.keys(scan.project_id),
         description=body.description, line_hash=issue.line_hash if by_line else None, line=issue.line if by_line else None,
         description_hash=None if body.rule_id else fp_store.hash_description(body.description),
-    ))
+    )
+    history.sync_marks()
+    return FPMark(**mark)
 
 
 # --- load tests -------------------------------------------------------------------
@@ -278,7 +279,7 @@ def cancel_scan(scan_id: str):
 
 @router.delete("/scans/{scan_id}", status_code=204)
 def delete_scan(scan_id: str):
-    """Delete a scan and its report."""
+    """Delete a scan and its report. The history of the project keeps what the scan found and fixed."""
     _get(scan_id)
     try:
         scans.delete(scan_id)

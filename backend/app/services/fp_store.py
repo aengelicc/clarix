@@ -39,9 +39,21 @@ def _path(file_path: str) -> str:
     return file_path.replace("\\", "/")
 
 
-def list_marks(project: str | None = None) -> list[dict[str, Any]]:
+# A project can have several names, such as its address and a folder. The first is used for new marks.
+Project = str | Sequence[str] | None
+
+
+def _names(project: Project) -> Sequence[str]:
+    return (project,) if isinstance(project, str) else project or ()
+
+
+def _in_project(mark: dict[str, Any], project: Project) -> bool:
+    return mark.get("project") is None or mark["project"] in _names(project)
+
+
+def list_marks(project: Project = None) -> list[dict[str, Any]]:
     """Every mark, or those that apply to one project."""
-    return [m for m in _store.read().get("marks", []) if project is None or m.get("project") in (None, project)]
+    return [m for m in _store.read().get("marks", []) if project is None or _in_project(m, project)]
 
 
 def _matches(mark: dict[str, Any], file_path: str, rule_id: str | None, description_hash: str | None,
@@ -56,7 +68,7 @@ def _matches(mark: dict[str, Any], file_path: str, rule_id: str | None, descript
 
 
 def find_mark(file_path: str, rule_id: str | None = None, description_hash: str | None = None,
-              project: str | None = None, line_hash: str | None = None,
+              project: Project = None, line_hash: str | None = None,
               merged_rules: Sequence[str] = ()) -> dict[str, Any] | None:
     """The mark that hides this finding, if there is one.
 
@@ -65,12 +77,12 @@ def find_mark(file_path: str, rule_id: str | None = None, description_hash: str 
     if not file_path:
         return None
     return next((m for m in _store.read().get("marks", [])
-                 if m.get("project") in (None, project) and _matches(
+                 if _in_project(m, project) and _matches(
                      m, file_path, rule_id, description_hash, line_hash, merged_rules)), None)
 
 
 def add_mark(file_path: str, reason: str = "", rule_id: str | None = None, description_hash: str | None = None,
-             marked_by: str = "user", project: str | None = None, description: str | None = None,
+             marked_by: str = "user", project: Project = None, description: str | None = None,
              line_hash: str | None = None, line: int | None = None) -> dict[str, Any]:
     """Add a mark and return it. A finding that is already marked keeps its first mark.
 
@@ -86,7 +98,7 @@ def add_mark(file_path: str, reason: str = "", rule_id: str | None = None, descr
             return existing
         mark = {
             "id": str(uuid.uuid4()),
-            "project": project,
+            "project": next(iter(_names(project)), None),
             "file_path": _path(file_path),
             "rule_id": rule_id,
             "description_hash": description_hash,

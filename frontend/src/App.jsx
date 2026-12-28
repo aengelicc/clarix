@@ -6,6 +6,8 @@ import InputForm from './components/InputForm';
 import ScanList from './components/ScanList';
 import Dashboard from './components/Dashboard';
 import RulesManager from './components/RulesManager';
+import History from './components/History';
+import ProjectList from './components/ProjectList';
 
 class AppErrorBoundary extends Component {
   constructor(props) { super(props); this.state = { error: null }; }
@@ -52,6 +54,7 @@ function App() {
   const resumeScan = (scan) => resume(scan.id, keysFor(scan));
   const openScan = report && scans.find((s) => s.id === report.scanId);
   const [showRules, setShowRules] = useState(false);
+  const [historyOf, setHistoryOf] = useState(null); // a project id
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -63,6 +66,11 @@ function App() {
             <button onClick={() => setShowRules(false)} className="btn-secondary mb-6 text-sm">← Back</button>
             <RulesManager />
           </div>
+        ) : !report && historyOf ? (
+          <AppErrorBoundary>
+            <button onClick={() => setHistoryOf(null)} className="btn-secondary mb-6 text-sm">← Back</button>
+            <History projectId={historyOf} onChanged={refresh} onGone={async () => { await refresh(); setHistoryOf(null); }} />
+          </AppErrorBoundary>
         ) : !report ? (
           <div className="max-w-2xl mx-auto">
             <div className="text-center mb-10">
@@ -102,6 +110,7 @@ function App() {
             )}
 
             <ScanList scans={scans} onOpen={open} onResume={resumeScan} onCancel={cancel} onDelete={remove} />
+            <ProjectList scans={scans} onOpen={setHistoryOf} />
           </div>
         ) : (
           <AppErrorBoundary>
@@ -111,10 +120,12 @@ function App() {
               scans={scans}
               config={config}
               error={error}
-              onContinueAI={openScan && ((options) => continueAI(openScan.id, {
+              onContinueAI={openScan && openScan.source_type !== 'imported' && ((options) => continueAI(openScan.id, {
                 ...options, api_key: config.api_key || null, github_pat: config.github_pat || null,
               }))}
-              onRescan={openScan && (() => rescan(openScan.id, keysFor(openScan)))}
+              onRescan={openScan && openScan.source_type !== 'imported' && (() => rescan(openScan.id, keysFor(openScan)))}
+              onChanged={refresh}
+              onProjectGone={async () => { closeReport(); await refresh(); }}
               onReset={closeReport}
             />
           </AppErrorBoundary>

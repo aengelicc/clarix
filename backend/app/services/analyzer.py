@@ -28,8 +28,9 @@ from app.services.coverage import apply_coverage_to_checklists, fingerprint, fin
 from app.services.external_scanners import Scanner, run_scanners
 from app.services.file_utils import CODE_EXTENSIONS, Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.fp_store import find_mark, hash_description
-from app.services.frameworks import CONTROLS, build_checklist
+from app.services.frameworks import CONTROLS, FRAMEWORKS, build_checklist
 from app.services.llm import SYNTHESIS_FILE_LIMIT, AIReplyError, LLMClient, ReplyCutOff
+from app.services.sarif import CLARIX_VERSION
 from app.services.scanner_common import scan_rules, track_file_scan
 from app.services.security import check_dependencies
 from app.services.weaknesses import SEVERITY_POLICY, merge_duplicates
@@ -115,7 +116,7 @@ class CodeAnalyzer:
         scanners: Sequence[Scanner] = (),
         scanner_options: dict[str, Any] | None = None,
         ai_scope: str = "app",  # or "all", to send tests, documentation and data files too
-        project: str | None = None,  # whose false-positive marks apply, see ingestion.project_key
+        project: str | Sequence[str] | None = None,  # whose false-positive marks apply, see projects.keys
     ):
         self.ai_scope = ai_scope
         self.project = project
@@ -301,6 +302,8 @@ class CodeAnalyzer:
                 "analysis_mode": mode,
                 "ai_prompt": ai_review.PROMPT_VERSION if mode == "per_file" else None,
                 "frameworks": self.frameworks,
+                "clarix_version": CLARIX_VERSION,
+                "framework_editions": {key: framework.name for key, framework in FRAMEWORKS.items()},
                 "rules_version": rules_version(),
                 "severity_policy": SEVERITY_POLICY,
                 "file_types": sorted(CODE_EXTENSIONS),

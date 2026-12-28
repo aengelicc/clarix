@@ -1,6 +1,6 @@
 """Runs one scan from start to finish: fetch, list files, static rules, AI review."""
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from app.core.config import settings
 from app.core.models import AnalyzeRequest, ProjectReport
@@ -15,11 +15,11 @@ from app.services.ingestion import (
     RepoIngestor,
     is_remote,
     normalize_repo_url,
-    project_key,
     validate_local_path,
 )
 from app.services.json_store import StoreError
 from app.services.llm import LLMClient
+from app.services.projects import IMPORTED, keys_of_source
 
 
 class ScanError(Exception):
@@ -54,6 +54,8 @@ def _llm_for_scan(request: AnalyzeRequest) -> LLMClient | None:
 
 def check_request(request: AnalyzeRequest) -> None:
     """Raise ScanError for mistakes that can be found without starting the scan."""
+    if request.source.strip().startswith(IMPORTED):
+        raise ScanError("This report was added from a file, so Clarix does not know where its code is. Start a new scan.")
     try:
         if is_remote(request.source):
             normalize_repo_url(request.source)
@@ -66,8 +68,11 @@ def check_request(request: AnalyzeRequest) -> None:
 
 
 def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None = None,
-                 on_progress=None, earlier_files: Iterable[str] = ()) -> ProjectReport:
-    """Run the full pipeline. Raises ScanError or ScanCancelled."""
+                 on_progress=None, earlier_files: Iterable[str] = (), project: Sequence[str] = ()) -> ProjectReport:
+    """Run the full pipeline. Raises ScanError or ScanCancelled.
+
+    `project` has the names that its false-positive marks can have, see `projects.keys`.
+    """
     llm_client = _llm_for_scan(request)
     ingestor = RepoIngestor(github_pat=request.github_pat or settings.github_pat)
     try:
@@ -98,15 +103,14 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
                 "work_dir": clones_dir(),
             },
             ai_scope=request.ai_scope,
-            project=project_key(request.source),
+            project=project or keys_of_source(request.source),
         )
         report = analyzer.analyze_repo(
             repo_path, discovery.files, repo_name, source_type,
             on_progress=on_progress, mode=scan_mode(request), discovery=discovery,
             earlier_files=earlier_files,
         )
-        if ingestor.commit:
-            report.metadata["commit"] = ingestor.commit
+        report.metadata |= ingestor.checkout.metadata()
         return report
     except (IngestionError, StoreError) as e:
         raise ScanError(str(e)) from e

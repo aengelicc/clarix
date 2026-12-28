@@ -31,7 +31,7 @@ function ScanRow({ scan, onOpen, onResume, onCancel, onDelete }) {
     <li className="py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-slate-900 truncate" title={scan.source}>{name}</p>
+          <p className="text-sm font-medium text-slate-900 truncate" title={scan.source_type === 'imported' ? 'Added from a file' : scan.source}>{name}{scan.label && ` · ${scan.label}`}</p>
           <p className="text-xs text-slate-500">
             {new Date(scan.created_at).toLocaleString()} · {MODES[scan.analysis_mode]}
           </p>
@@ -39,6 +39,9 @@ function ScanRow({ scan, onOpen, onResume, onCancel, onDelete }) {
             {active && <Loader2 size={12} className="inline animate-spin mr-1" />}
             {describe(scan)}
           </p>
+          {confirming && scan.has_report && (
+            <p className="mt-1 text-xs text-slate-700">This deletes the report. The history of the project keeps what the scan found and fixed.</p>
+          )}
         </div>
         <div className="flex gap-2 shrink-0">
           {active && (
