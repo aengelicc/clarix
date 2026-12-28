@@ -68,13 +68,21 @@ function routesMarkdown(routes) {
   return md;
 }
 
+function designMarkdown(design) {
+  let md = `- **Problem:** ${design.title}\n`;
+  if (design.why) md += `- **Why it matters:** ${design.why}\n`;
+  if (design.intended) md += `- **Probably intended:** \`${design.intended_in}\` says: ${design.intended}\n`;
+  if (design.steps.length) md += `- **Steps:** ${design.steps.map((step, i) => `(${i + 1}) ${step}`).join(' ')}\n`;
+  return md;
+}
+
 const place = (issue) => `\`${issue.file}${issue.line ? `:${issue.line}` : ''}\``;
 
 // One entry for each problem, with the places where it occurs.
 function issuesMarkdown(issues) {
   const groups = new Map();
   issues.forEach((issue) => {
-    const key = [issue.severity, issue.category, issue.rule_id || issue.description, issue.rule_id ? issue.recommendation : ''].join('\n');
+    const key = [issue.severity, issue.category, issue.rule_id || issue.description, issue.rule_id ? issue.recommendation : '', issue.design?.title].join('\n');
     groups.set(key, [...(groups.get(key) || []), issue]);
   });
   const sorted = [...groups.values()].sort((a, b) => (
@@ -85,6 +93,7 @@ function issuesMarkdown(issues) {
     const refs = [...new Set(group.flatMap((i) => i.compliance_refs || []))];
     let md = `### [${first.severity.toUpperCase()}] ${group.length === 1 ? place(first) : `${first.rule_id || first.category} in ${group.length} places`}\n\n`;
     md += `- **Category:** ${first.category}\n- **Description:** ${first.description}\n`;
+    if (first.design) md += designMarkdown(first.design);
     if (first.other_places?.length) md += `- **Also:** ${first.other_places.map(place).join(', ')}\n`;
     if (group.length === 1 && first.second_look) {
       const { verdict, reason, proof } = first.second_look;
@@ -130,6 +139,8 @@ export function generateMarkdown(report) {
   report.languages?.forEach((l) => {
     md += `| ${l.language} | ${l.file_count} | ${l.line_count} |\n`;
   });
+  const review = report.design_review;
+  if (review?.incomplete) md += `\n**The code map is incomplete.** ${review.missed} imports of the project's own code could not be followed, so design problems can be missing.\n`;
   if (report.code_map) {
     const map = report.code_map;
     md += `\n## Architecture\n\n${map.files} files with ${map.links} imports between them and ${map.circles} import circle${map.circles === 1 ? '' : 's'}.\n\n`;

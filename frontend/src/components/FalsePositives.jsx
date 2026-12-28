@@ -11,6 +11,7 @@ export const sameFinding = (mark, issue) => {
 
 // Shown inside an open finding.
 export function MarkButton({ issue, marks }) {
+  const design = issue.category === 'architecture';
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [scope, setScope] = useState(issue.line_hash ? 'line' : 'file');
@@ -34,7 +35,7 @@ export function MarkButton({ issue, marks }) {
     <div className="mt-3" onClick={(e) => e.stopPropagation()}>
       {mark ? (
         <p className="text-xs text-slate-700">
-          Marked as a false positive: {mark.reason}. The next scan leaves it out.{' '}
+          Marked as {design ? 'intended' : 'a false positive'}: {mark.reason}. The next scan leaves it out.{' '}
           <button type="button" disabled={saving} onClick={() => run(() => marks.remove(mark.id))} className="underline">Undo</button>
         </p>
       ) : open ? (
@@ -43,7 +44,7 @@ export function MarkButton({ issue, marks }) {
           className="flex flex-wrap items-end gap-2"
         >
           <label className="flex-1 min-w-[14rem] text-xs font-medium text-slate-700">
-            Why is this not a problem? The audit report shows your answer.
+            {design ? 'Why is it built this way?' : 'Why is this not a problem?'} The audit report shows your answer.
             <input autoFocus required pattern=".*\S.*" value={reason} onChange={(e) => setReason(e.target.value)} className="input-field mt-1 text-sm" />
           </label>
           <button type="submit" disabled={saving} className="btn-primary text-xs">
@@ -71,7 +72,7 @@ export function MarkButton({ issue, marks }) {
         </form>
       ) : (
         <button type="button" onClick={() => setOpen(true)} className="btn-secondary text-xs">
-          <EyeOff size={14} /> Mark as false positive
+          <EyeOff size={14} /> {design ? 'This design is intended' : 'Mark as false positive'}
         </button>
       )}
       {error && <p role="alert" className="mt-1 text-xs text-red-700">{error}</p>}

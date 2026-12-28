@@ -31,7 +31,7 @@ import { apiFetch, errorMessage } from '../lib/api';
 import { downloadBlob } from '../lib/download';
 import { allIssues, generateMarkdown } from '../lib/markdown';
 import { useMarks } from '../hooks/useMarks';
-import ArchitectureMap from './ArchitectureMap';
+import Architecture from './Architecture';
 import Changes from './Changes';
 import { MarkList } from './FalsePositives';
 import FixPlan from './FixPlan';
@@ -208,7 +208,9 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
               <IssueList issues={getIssuesByCategory(report, 'performance')} title="Performance Issues" marks={marks} notChecked={!speedChecked} />
             </div>
           )}
-          {activeTab === 'architecture' && <ArchitectureMap map={report.code_map} routes={report.routes} />}
+          {activeTab === 'architecture' && (
+            <Architecture report={report} issues={getIssuesByCategory(report, 'architecture')} marks={marks} />
+          )}
           {activeTab === 'refactoring' && <IssueList issues={getIssuesByCategory(report, 'refactoring')} title="Refactoring Opportunities" marks={marks} notChecked={!speedChecked} />}
           {activeTab === 'compliance' && <ComplianceOverview report={report} framework={chosen[0]} />}
           {activeTab === 'files' && <FileExplorer fileAnalyses={report.file_analyses} />}

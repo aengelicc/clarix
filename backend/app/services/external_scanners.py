@@ -25,8 +25,8 @@ from typing import Any
 
 import pathspec
 
-from app.core.models import SEVERITY_ORDER, Category, CodeMap, Issue, ScannerRun, Severity, WebRoute
-from app.services import weaknesses
+from app.core.models import SEVERITY_ORDER, Category, CodeMap, DesignReview, Issue, ScannerRun, Severity, WebRoute
+from app.services import design, weaknesses
 from app.services.codemap import TEST_CODE
 from app.services.file_utils import SKIP_DIRS, Selection
 from app.services.processes import Cancelled, ProcessError, execute, find_program
@@ -52,6 +52,7 @@ class Result:
     code_map: CodeMap | None = None
     uses: dict[str, list[str]] = field(default_factory=dict)  # a file to the files it imports
     routes: list[WebRoute] = field(default_factory=list)
+    design_review: DesignReview | None = None
 
 
 @dataclass(frozen=True)
@@ -377,6 +378,18 @@ def _parse_routes(data: Any, code: Path) -> Result:
     return result
 
 
+# --- Design checks: whether the parts of the application fit together ----------------
+
+
+def _parse_architecture(data: Any, code: Path) -> Result:
+    result = Result(unread=data["unread"], unread_reasons=data["reasons"], design_review=DesignReview(**data["summary"]))
+    for f in data["findings"]:
+        text = design.describe(f)
+        issue = _issue("architecture", f["rule"], f["rule"], text.severity, f["file"], f["line"], text.description, text.recommendation)
+        result.issues.append(issue.model_copy(update={"design": text.design, "other_places": text.places}))
+    return result
+
+
 # --- registry ------------------------------------------------------------------
 
 _JS_CODE = ("*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs", "*.vue")
@@ -462,6 +475,12 @@ SCANNERS: tuple[Scanner, ...] = (
         ("missing-access-check",), {"*": "included"},
         lambda code, out: [str(code), str(out)],
         _parse_routes, ok_codes=(0,), script="routes.py",
+    ),
+    Scanner(
+        "architecture", "Design checks", "MIT", "the structure of the application", ("*.py", *_JS_CODE),
+        ("wrong-way-dependency", "part-circle", "hub-file", "skipped-layer", "scattered-settings"), {"*": "included"},
+        lambda code, out: [str(code), str(out)],
+        _parse_architecture, ok_codes=(0,), script="architecture.py",
     ),
 )
 
@@ -577,6 +596,7 @@ class ScannerResults:
     code_map: CodeMap | None = None
     uses: dict[str, list[str]] = field(default_factory=dict)
     routes: list[WebRoute] = field(default_factory=list)
+    design_review: DesignReview | None = None
 
 
 def run_scanners(
@@ -608,4 +628,5 @@ def run_scanners(
         code_map=next((r.code_map for _, r in results.values() if r.code_map), None),
         uses=next((r.uses for _, r in results.values() if r.uses), {}),
         routes=[route for _, r in results.values() for route in r.routes],
+        design_review=next((r.design_review for _, r in results.values() if r.design_review), None),
     )

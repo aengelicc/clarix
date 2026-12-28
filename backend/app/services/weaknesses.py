@@ -216,10 +216,25 @@ WEAKNESSES: dict[str, Weakness] = {
         category=Category.REFACTORING,
     ),
     "import-cycle": Weakness(
-        1047, "Move what the files share into a file that imports neither of them.", (), category=Category.REFACTORING,
+        1047, "Move what the files share into a file that imports neither of them.", (), category=Category.ARCHITECTURE,
     ),
     "large-file": Weakness(
-        1080, "Split this file by responsibility.", (), category=Category.REFACTORING,
+        1080, "Split this file by responsibility.", (), category=Category.ARCHITECTURE,
+    ),
+    "wrong-way-dependency": Weakness(
+        1061, "Move what both parts need into a place that neither of them depends on.", (), category=Category.ARCHITECTURE,
+    ),
+    "part-circle": Weakness(
+        1047, "Decide which part is the lower one, and remove its imports of the others.", (), category=Category.ARCHITECTURE,
+    ),
+    "hub-file": Weakness(
+        1048, "Split this file by the groups of files that use it.", (), category=Category.ARCHITECTURE,
+    ),
+    "skipped-layer": Weakness(
+        1057, "Move the query to where the other routes have theirs.", (), category=Category.ARCHITECTURE,
+    ),
+    "scattered-settings": Weakness(
+        1076, "Read every setting in the settings file, and import it from there.", (), category=Category.ARCHITECTURE,
     ),
 }
 
@@ -261,6 +276,11 @@ TITLES = {
     "complex-code": "Functions with too many paths",
     "import-cycle": "Files that import each other in a circle",
     "large-file": "Very large files",
+    "wrong-way-dependency": "Imports against the usual direction",
+    "part-circle": "Parts that depend on each other in a circle",
+    "hub-file": "Files that everything goes through",
+    "skipped-layer": "Routes that skip a layer",
+    "scattered-settings": "Settings read all over the code",
 }
 
 _BY_CWE = {cwe: name for name, w in WEAKNESSES.items() if w.category == Category.SECURITY for cwe in (w.cwe, *w.also_cwes)}

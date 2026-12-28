@@ -18,12 +18,13 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-if __name__ == "__main__":
+if TYPE_CHECKING or __package__:
+    from app.services import codemap
+else:  # as a program, or as part of one
     sys.path.append(str(Path(__file__).parent))  # last, so that nothing here hides the standard library
     import codemap
-else:
-    from app.services import codemap
 
 Key = tuple[str, str]  # a file, and a name in it
 

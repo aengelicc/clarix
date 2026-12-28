@@ -45,7 +45,7 @@ Clarix is built for the *right before I push* moment:
 | 🔁 **Fix loop** | Turn a report into a short fix plan, rescan, see what was really fixed, and download a report for your auditor. |
 | 🕰️ **History** | Every finding of a project over all its scans: when it was found, fixed or came back, and what was decided, with a lifetime report. |
 | ⚡ **Performance** | Finds code that gets slow with many users or items, and load tests your running app. |
-| 🗺️ **Architecture** | A map of how your folders depend on each other, with import circles, oversized files and complex functions. |
+| 🗺️ **Architecture** | Finds places where the structure does not make sense, with steps to rebuild that part, and draws a map of how your folders depend on each other. |
 | 🚪 **Route table** | Every route of FastAPI, Flask, Django and Express apps with its access checks, also those that are added where a router is registered. No AI needed. |
 | 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. It also compares code across files, and takes a second look at serious findings. |
 | 🌐 **GitHub + local** | Paste a repo URL or browse a local folder. Public or private repos. |
@@ -141,9 +141,9 @@ The first start after an update copies the database to `clarix-before-v2-….db`
 
 Open a finding, press **Mark as false positive** and say why. The mark covers that line of this project until its text changes, or, if you choose so, everything that rule reports in that file. Later scans leave it out. A possible secret can only be marked for the whole file, because Clarix keeps no fingerprint of it. Reports still list it with your reason. **Changes and audit** shows all marks and can remove them.
 
-### Performance and architecture
+### Performance
 
-A scan reads the code for things that get slow as an app grows: database queries and web requests in a loop, blocking calls in async Python, copies that grow with every step, and React values that cause extra rendering. It also draws the code map, and reports import circles, files over 1,500 lines and very complex functions. This covers Python, JavaScript and TypeScript, and leaves test code out. These findings do not count as security findings and do not change any compliance result.
+A scan reads the code for things that get slow as an app grows: database queries and web requests in a loop, blocking calls in async Python, copies that grow with every step, and React values that cause extra rendering. It also reports very complex functions. This covers Python, JavaScript and TypeScript, and leaves test code out. These findings do not count as security findings and do not change any compliance result.
 
 Reading code cannot tell how fast an app really is. For that, start your app and run a **load test** on the **Performance** tab:
 
@@ -153,6 +153,24 @@ Reading code cannot tell how fast an app really is. For that, start your app and
 - It can only test apps on the same machine until you list other hosts in `LOAD_TEST_HOSTS`.
 - In Docker, set `LOAD_TEST_HOSTS=host.docker.internal` and test `http://host.docker.internal:<port>/`. On Linux, your app must also accept connections from outside its own machine, for example by listening on `0.0.0.0`.
 - The latest result is part of the audit report.
+
+### Architecture
+
+The **Architecture** tab shows whether the parts of your application fit together. It holds the application to the pattern that most of its own code follows, not to a textbook. Without AI, it reports:
+
+- **Imports against the usual direction:** `core` imports from `web`, while everywhere else `web` imports from `core`.
+- **Circles:** parts of the application, or single files, that all depend on each other.
+- **Files that everything goes through:** many files use them, and they use many others.
+- **Routes that skip a layer:** they query the database, while most other routes leave that to a lower layer. For Python only.
+- **Settings read all over the code**, although there is a settings file.
+- **Files over 1,500 lines.**
+
+Each finding says why it matters and how to rebuild that part step by step. It goes into the fix plan, the history and the reports, but does not change the risk score or any compliance result. This covers Python, JavaScript and TypeScript, and leaves out tests, scripts and migrations.
+
+- **Unusual but sound designs:** when a comment in the code explains an import, the finding says **Probably intended** and quotes it. To leave a finding out of later scans, press **This design is intended** and say why. It is stored like a false-positive mark.
+- **Small applications** with fewer than 15 source files get no advice about their structure.
+- **Many findings:** at most the 10 most important ones of each kind are listed, with the number that was left out.
+- **An incomplete map:** the tab says so when many imports could not be followed, because "nothing found" then means little.
 
 ### Web routes
 
