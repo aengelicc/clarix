@@ -14,6 +14,7 @@ from app.core.models import (
     SEVERITY_ORDER,
     Category,
     CodeMap,
+    DesignReview,
     FileAnalysis,
     Issue,
     LanguageBreakdown,
@@ -206,12 +207,13 @@ class CodeAnalyzer:
         code_map: CodeMap | None = None
         uses: dict[str, list[str]] = {}
         routes: list[WebRoute] = []
+        design_review: DesignReview | None = None
         if self.scanners:
             results = run_scanners(
                 repo_path, self.scanners, cancel=self.cancel_event, on_progress=on_progress, **self.scanner_options,
             )
             coverage.scanners, given_to_scanners, code_map = results.runs, results.files, results.code_map
-            uses, routes = results.uses, results.routes
+            uses, routes, design_review = results.uses, results.routes, results.design_review
             self._check_cancel()
             for issue in results.issues:
                 external.setdefault(issue.file, []).append(issue)
@@ -316,6 +318,7 @@ class CodeAnalyzer:
             **{f"{key}_checklist": entries for key, entries in checklists.items()},
             coverage=coverage,
             code_map=code_map,
+            design_review=design_review,
             routes=routes,
             metadata={
                 "total_files_analyzed": len([f for f in file_analyses if f.analyzed]),

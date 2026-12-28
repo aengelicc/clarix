@@ -20,6 +20,7 @@ const CATEGORY_COLORS = {
   performance: 'bg-cyan-100 text-cyan-700',
   refactoring: 'bg-emerald-100 text-emerald-700',
   deployment: 'bg-indigo-100 text-indigo-700',
+  architecture: 'bg-violet-100 text-violet-700',
 };
 
 export const VERDICTS = { confirmed: 'AI confirms', disputed: 'AI disputes this', unsure: 'AI is unsure' };
@@ -51,6 +52,28 @@ function ComplianceBadge({ complianceRef }) {
     label = complianceRef.split('—')[0].trim();
   }
   return <span className={`badge font-mono text-xs ${cls}`}>{label}</span>;
+}
+
+function DesignDetails({ issue: { design, other_places: places = [] } }) {
+  return (
+    <div className="mt-3 space-y-3 text-sm text-slate-700">
+      {design.intended && (
+        <p>
+          <strong>Probably intended.</strong> <span className="font-mono text-xs break-all">{design.intended_in}</span> says: “{design.intended}”
+        </p>
+      )}
+      {design.why && <p><strong>Why it matters:</strong> {design.why}</p>}
+      {design.steps.length > 0 && (
+        <div>
+          <strong>Steps{design.effort && ` (${design.effort} effort)`}</strong>
+          <ol className="list-decimal pl-5 mt-1 space-y-1">{design.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+        </div>
+      )}
+      {places.length > 0 && (
+        <p className="break-words"><strong>Also look at:</strong> <span className="font-mono text-xs">{places.map(placeOf).join(', ')}</span></p>
+      )}
+    </div>
+  );
 }
 
 export default function IssueList({ issues, title, marks, notChecked = false }) {
@@ -168,11 +191,15 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
                   {issue.second_look && (
                     <span className={`badge ${VERDICT_COLORS[issue.second_look.verdict]}`}>{VERDICTS[issue.second_look.verdict]}</span>
                   )}
-                  <span className="text-xs text-slate-500 font-mono">
-                    {[issue, ...(issue.other_places || [])].map(placeOf).join(' and ')}
+                  {issue.design?.intended && (
+                    <span className="badge bg-slate-100 text-slate-700 border-slate-200">Probably intended</span>
+                  )}
+                  <span className="text-xs text-slate-500 font-mono break-all">
+                    {[issue, ...(issue.design ? [] : issue.other_places || [])].map(placeOf).join(' and ')}
                   </span>
                 </div>
-                <p className="text-sm text-slate-900 leading-relaxed">
+                {issue.design && <p className="font-medium text-slate-900 mb-1 break-words">{issue.design.title}</p>}
+                <p className="text-sm text-slate-900 leading-relaxed break-words">
                   {issue.description}
                 </p>
               </div>
@@ -187,6 +214,7 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
                   <h4 className="text-sm font-medium text-slate-900 mb-1">Recommendation</h4>
                   <p className="text-sm text-slate-700">{issue.recommendation}</p>
                 </div>
+                {issue.design && <DesignDetails issue={issue} />}
                 {issue.second_look && (
                   <div className="mt-3 text-sm text-slate-700">
                     <h4 className="text-xs font-medium text-slate-500 mb-1 uppercase tracking-wider">

@@ -79,6 +79,8 @@ def _group_key(issue: Issue) -> tuple:
         return ("dependencies", issue.file)
     if issue.weakness == "infrastructure":
         return (issue.rule_id,)
+    if issue.design:  # each needs a decision of its own
+        return (issue.weakness, issue.file, issue.line)
     if issue.weakness:
         return (issue.weakness,)
     return (issue.rule_id,)
@@ -91,9 +93,12 @@ def _one_line(text: str, limit: int) -> str:
 
 def _title(issues: list[Issue]) -> str:
     first = issues[0]
+    if first.design:
+        return _one_line(first.design.title, 120)
     if first.source == "llm":
         label = {"bug": "Bugs", "security": "Security problems", "performance": "Performance problems",
-                 "refactoring": "Code to simplify", "deployment": "Deployment problems"}[first.category.value]
+                 "refactoring": "Code to simplify", "deployment": "Deployment problems",
+                 "architecture": "Design problems"}[first.category.value]
         return f"{label} in {first.file}"
     if first.weakness == "vulnerable-dependency":
         return f"{TITLES[first.weakness]} in {first.file}"
@@ -121,13 +126,16 @@ def build_plan(report: ProjectReport, framework: str | None = None) -> FixPlan:
     tasks = []
     for n, issues in enumerate(sorted(groups.values(), key=rank), 1):
         issues.sort(key=lambda i: (-SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
-        advice = list(dict.fromkeys(i.recommendation for i in issues if i.recommendation))
+        structure = issues[0].design
+        advice = structure.steps if structure and structure.steps else list(dict.fromkeys(i.recommendation for i in issues if i.recommendation))
         refs = dict.fromkeys(r for i in issues for r in (chosen.refs(i) if chosen else i.compliance_refs))
         tasks.append(FixTask(
             id=f"T{n}", title=_title(issues), severity=issues[0].severity, findings=len(issues),
             locations=[Location(file=i.file, line=i.line, description=i.description) for i in issues],
             cwe=next((i.cwe for i in issues if i.cwe), None), compliance_refs=list(refs),
             rules=list(dict.fromkeys(r for i in issues for r in [i.rule_id, *i.also_found_by] if r)),
+            effort=structure.effort if structure else None,
+            doubt=(f"This is probably intended. {structure.intended_in} says: {structure.intended}" if structure and structure.intended else ""),
             steps=advice[:10] + ([f"See the other {len(advice) - 10} findings in the report."] if len(advice) > 10 else []),
         ))
     plan = FixPlan(

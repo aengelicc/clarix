@@ -25,6 +25,7 @@ class Category(str, Enum):
     PERFORMANCE = "performance"
     REFACTORING = "refactoring"
     DEPLOYMENT = "deployment"
+    ARCHITECTURE = "architecture"
 
 
 class Place(BaseModel):
@@ -37,6 +38,16 @@ class SecondLook(BaseModel):
     verdict: Literal["confirmed", "disputed", "unsure"]
     reason: str = ""
     proof: Place | None = None  # the line that shows it
+
+
+class Design(BaseModel):
+    """What a finding about the structure of an application says besides its description. See app/services/design.py."""
+    title: str
+    why: str = ""  # what it leads to
+    effort: Literal["small", "medium", "large"] | None = None
+    steps: list[str] = Field(default_factory=list)  # each one leaves the application working
+    intended: str = ""  # a sentence in the code that explains it, so that it is probably meant this way
+    intended_in: str = ""  # the file with that sentence
 
 
 class Issue(BaseModel):
@@ -58,6 +69,7 @@ class Issue(BaseModel):
     line_hash: str | None = None  # fingerprint of the line's text, to recognise it after it moves
     other_places: list[Place] = Field(default_factory=list)  # that the problem is also about, such as the path that does it right
     second_look: SecondLook | None = None
+    design: Design | None = None  # only on findings about architecture
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -210,6 +222,21 @@ class CodeMap(BaseModel):
     most_used: list[CodeFile] = Field(default_factory=list)
 
 
+class DesignReview(BaseModel):
+    """What the checks of the structure covered. See app/services/architecture.py."""
+    files: int  # of the application, without tests, scripts and migrations
+    judged: bool  # False when the application is too small for advice about its structure
+    links: int  # imports that could be followed
+    missed: int = 0  # imports of the project's own code that could not
+    left_out: int = 0  # findings beyond the most important ones of each kind
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def incomplete(self) -> bool:
+        """So many imports were missed that "no findings" says little."""
+        return self.missed >= 10 and self.missed > (self.links + self.missed) / 5
+
+
 class RouteCheck(BaseModel):
     name: str
     where: Literal["route", "router", "registration", "app", "function"]
@@ -252,6 +279,7 @@ class ProjectReport(BaseModel):
     cis_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     coverage: ScanCoverage | None = None
     code_map: CodeMap | None = None
+    design_review: DesignReview | None = None
     routes: list[WebRoute] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     generated_at: str = ""

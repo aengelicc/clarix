@@ -153,7 +153,7 @@ def _days(start: str, end: str) -> int:
 
 
 def _counts(issue: Issue) -> Literal["app", "elsewhere", "quality"]:
-    if issue.category in (Category.PERFORMANCE, Category.REFACTORING):
+    if issue.category in (Category.PERFORMANCE, Category.REFACTORING, Category.ARCHITECTURE):
         return "quality"
     return "app" if issue.area == "app" else "elsewhere"
 

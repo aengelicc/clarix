@@ -127,7 +127,7 @@ _MAX_ELSEWHERE = 200
 
 def _is_quality(issue: Issue) -> bool:
     """Speed and structure, which are not security findings and concern no control."""
-    return issue.category in (Category.PERFORMANCE, Category.REFACTORING)
+    return issue.category in (Category.PERFORMANCE, Category.REFACTORING, Category.ARCHITECTURE)
 
 
 def _count(n: int, noun: str) -> str:
@@ -149,9 +149,19 @@ def _load_test(test: LoadTestResult) -> str:
             + _list(test.notes))
 
 
+def _with_design(issue: Issue) -> str:
+    if not issue.design:
+        return escape(issue.description)
+    text = f"<strong>{escape(issue.design.title)}.</strong> {escape(issue.description)}<br>Fix: {escape(issue.recommendation)}"
+    if issue.design.intended:
+        text += (f"<br><em>Probably intended. <code>{escape(issue.design.intended_in)}</code> says: "
+                 f"{escape(issue.design.intended)}</em>")
+    return text
+
+
 def _quality(issues: list[Issue], load_test: LoadTestResult | None) -> str:
     rows = [
-        (_severity(i), _place(i), escape(i.description))
+        (_severity(i), _place(i), _with_design(i))
         for i in sorted(issues, key=lambda i: (-SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
     ]
     return ((_table(("Severity", "Place", "Finding"), rows) if rows else "<p>No findings.</p>")

@@ -14,6 +14,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
@@ -38,16 +39,16 @@ def _is_type_checking(test: ast.expr) -> bool:
     return isinstance(test, ast.Name | ast.Attribute) and ast.unparse(test).endswith("TYPE_CHECKING")
 
 
-def _python_imports(tree: ast.Module) -> Iterator[tuple[int, str, list[str], bool]]:
-    """(level, module, names, runs when the file is loaded) for each import."""
+def _python_imports(tree: ast.Module) -> Iterator[tuple[int, str, list[str], bool, int]]:
+    """(level, module, names, runs when the file is loaded, line) for each import."""
     stack: list[tuple[ast.AST, bool]] = [(tree, True)]
     while stack:
         node, on_load = stack.pop()
         if isinstance(node, ast.Import):
             for alias in node.names:
-                yield 0, alias.name, [], on_load
+                yield 0, alias.name, [], on_load, node.lineno
         elif isinstance(node, ast.ImportFrom):
-            yield node.level, node.module or "", [a.name for a in node.names], on_load
+            yield node.level, node.module or "", [a.name for a in node.names], on_load, node.lineno
         elif isinstance(node, ast.If) and _is_type_checking(node.test):
             stack += [(child, on_load) for child in node.orelse]
         else:
@@ -59,6 +60,7 @@ class _Resolver:
     def __init__(self, files: set[str]):
         self.files = files
         self.folders = {str(p) for f in files for p in Path(f).parents}
+        self._known: set[str] | None = None  # "folder/module" for each module and package
 
     def _module(self, base: Path, parts: list[str]) -> str | None:
         path = base.joinpath(*parts)
@@ -89,6 +91,16 @@ class _Resolver:
             if found:
                 return found
         return set()
+
+    def is_missed(self, module: str) -> bool:
+        """Whether an absolute import that was not found names code of this project after all."""
+        top, _, rest = module.partition(".")
+        if not rest or top in sys.stdlib_module_names:
+            return False
+        if self._known is None:
+            paths = {p for f in self.files if f.endswith(".py") for p in [Path(f).with_suffix(""), *Path(f).parents]}
+            self._known = {"/".join(p.parts[-2:]) for p in paths}
+        return f"{top}/{rest.split('.')[0]}" in self._known
 
     def javascript(self, file: str, spec: str) -> str | None:
         if spec.startswith("."):
@@ -315,9 +327,42 @@ def _folders(files: dict[str, int], edges: dict[str, set[str]]) -> list[dict]:
     ]
 
 
-def build(code: Path) -> dict:
-    texts: dict[str, str] = {}
-    lines: dict[str, int] = {}
+@dataclass
+class Link:
+    """The first import of one file by another that is not only about types."""
+    line: int
+    names: list[str]
+
+
+@dataclass
+class Project:
+    texts: dict[str, str] = field(default_factory=dict)
+    lines: dict[str, int] = field(default_factory=dict)
+    trees: dict[str, ast.Module] = field(default_factory=dict)
+    edges: dict[str, set[str]] = field(default_factory=dict)  # a file to the files it imports
+    on_load: dict[str, set[str]] = field(default_factory=dict)  # only imports that run when the file is loaded
+    links: dict[tuple[str, str], Link] = field(default_factory=dict)
+    missed: int = 0  # imports of the project's own code that could not be followed
+    unread: list[str] = field(default_factory=list)
+    reasons: dict[str, str] = field(default_factory=dict)
+
+
+def _add_link(project: Project, file: str, target: str, line: int, names: list[str]) -> None:
+    link = project.links.setdefault((file, target), Link(line, []))
+    link.line = min(link.line, line)
+    link.names += [n for n in names if n not in link.names and n != "*"]
+
+
+def _js_names(statement: str) -> list[str]:
+    """What `import a, { b as c } from` takes from the other file."""
+    clause = re.match(r"\s*(?:import|export)\s+(.*?)\s+from\b", statement, re.DOTALL)
+    parts = re.split(r"[{},]", clause[1]) if clause else []
+    return [words[0] for part in parts if (words := part.split()) and words[0] not in ("*", "type")]
+
+
+def read(code: Path) -> Project:
+    """The Python and JavaScript/TypeScript files, and how they import each other."""
+    p = Project()
     for root, _, names in os.walk(code):
         for name in names:
             path = Path(root) / name
@@ -328,55 +373,75 @@ def build(code: Path) -> dict:
             if ".min." in name or len(text) / count > 400:
                 continue  # generated
             relative = path.relative_to(code).as_posix()
-            texts[relative], lines[relative] = text, count
+            p.texts[relative], p.lines[relative] = text, count
 
-    resolver = _Resolver(set(texts))
-    edges: dict[str, set[str]] = {f: set() for f in texts}
-    on_load: dict[str, set[str]] = {f: set() for f in texts}
-    findings: list[dict] = []
-    unread: list[str] = []
-    reasons: dict[str, str] = {}
-    for file, text in sorted(texts.items()):
+    resolver = _Resolver(set(p.texts))
+    p.edges = {f: set() for f in p.texts}
+    p.on_load = {f: set() for f in p.texts}
+    for file, text in sorted(p.texts.items()):
         if file.endswith(".py"):
             try:
                 tree = ast.parse(text)
-                loops = _Loops()
-                if not TEST_CODE.search(file):
-                    loops.visit(tree)
-                for level, module, names, now in _python_imports(tree):
-                    targets = resolver.python(file, level, module, names) - {file}
-                    edges[file] |= targets
-                    on_load[file] |= targets if now else set()
+                imports = list(_python_imports(tree))
             except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
-                unread.append(file)
+                p.unread.append(file)
                 if isinstance(e, SyntaxError) and e.lineno:
-                    reasons[file] = f"line {e.lineno}: {e.msg}"
+                    p.reasons[file] = f"line {e.lineno}: {e.msg}"
                 continue
-            findings += [{"rule": f"{kind}-in-loop", "file": file, "line": line, "loop": loop}
-                         for line, (kind, loop) in sorted(loops.found.items())]
+            p.trees[file] = tree
+            for level, module, names, now, line in imports:
+                found = resolver.python(file, level, module, names)
+                if not found and not level and resolver.is_missed(module):
+                    p.missed += 1
+                for target in found - {file}:
+                    p.edges[file].add(target)
+                    _add_link(p, file, target, line, names)
+                    if now:
+                        p.on_load[file].add(target)
         else:
             for m in _JS_IMPORT.finditer(text):
-                target = resolver.javascript(file, m[2] or m[3])
-                if target and target != file:
-                    edges[file].add(target)
+                spec = m[2] or m[3]
+                imported = resolver.javascript(file, spec)
+                if not imported and spec.startswith((".", "@/", "~/")) and Path(spec).suffix in ("", *JS_SUFFIXES):
+                    p.missed += 1
+                if imported and imported != file:
+                    p.edges[file].add(imported)
+                    if not m[1]:
+                        _add_link(p, file, imported, text.count("\n", 0, m.start(2) if m[2] else m.start(3)) + 1, _js_names(m[0]))
                     if m[2] and not m[1]:
-                        on_load[file].add(target)
-    for group in _groups(on_load):
+                        p.on_load[file].add(imported)
+    return p
+
+
+def build(code: Path) -> dict:
+    p = read(code)
+    findings: list[dict] = []
+    unread, reasons = list(p.unread), dict(p.reasons)
+    for file, tree in p.trees.items():
+        loops = _Loops()
+        if not TEST_CODE.search(file):
+            try:
+                loops.visit(tree)
+            except RecursionError:
+                unread.append(file)
+        findings += [{"rule": f"{kind}-in-loop", "file": file, "line": line, "loop": loop}
+                     for line, (kind, loop) in sorted(loops.found.items())]
+    for group in _groups(p.on_load):
         findings.append({"rule": "import-cycle", "file": group[0], "line": None, "files": group,
-                         "circle": _shortest_circle(group, on_load)})
-    for file, count in sorted(lines.items(), key=lambda p: -p[1]):
+                         "circle": _shortest_circle(group, p.on_load)})
+    for file, count in sorted(p.lines.items(), key=lambda item: -item[1]):
         if count >= LARGE_FILE_LINES and not TEST_CODE.search(file):
             findings.append({"rule": "large-file", "file": file, "line": None, "lines": count})
 
-    used_by = Counter(t for targets in edges.values() for t in targets)
+    used_by = Counter(t for targets in p.edges.values() for t in targets)
     return {
         "map": {
-            "files": len(texts), "lines": sum(lines.values()), "links": sum(map(len, edges.values())),
-            "folders": _folders(lines, edges),
-            "most_used": [{"file": f, "used_by": n, "uses": len(edges[f])} for f, n in used_by.most_common(10)],
+            "files": len(p.texts), "lines": sum(p.lines.values()), "links": sum(map(len, p.edges.values())),
+            "folders": _folders(p.lines, p.edges),
+            "most_used": [{"file": f, "used_by": n, "uses": len(p.edges[f])} for f, n in used_by.most_common(10)],
             "circles": sum(f["rule"] == "import-cycle" for f in findings),
         },
-        "uses": {f: sorted(targets) for f, targets in sorted(edges.items()) if targets},
+        "uses": {f: sorted(targets) for f, targets in sorted(p.edges.items()) if targets},
         "findings": findings,
         "unread": unread,
         "reasons": reasons,
