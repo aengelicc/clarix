@@ -213,6 +213,8 @@ def connect() -> Iterator[sqlite3.Connection]:
 
 def take_ownership() -> None:
     """Claim the data folder, then clean up after a server that was killed."""
+    from app.services.projects import adopt_scans  # it uses this module
+
     global _owner
     # The lock is held for as long as the process lives, however it ends.
     owner = sqlite3.connect(data_dir() / "server.lock", timeout=5, isolation_level=None, check_same_thread=False)
@@ -227,6 +229,7 @@ def take_ownership() -> None:
     with connect() as db:
         db.execute("UPDATE scans SET status = 'interrupted' WHERE status IN ('queued', 'running')")
         db.execute("UPDATE load_tests SET status = 'interrupted' WHERE status = 'running'")
+        adopt_scans(db)  # an older version can have run in between
     shutil.rmtree(clones_dir(), ignore_errors=True)
 
 

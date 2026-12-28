@@ -86,11 +86,11 @@ def for_source(source: str) -> str:
 
 
 def adopt_scans(db: sqlite3.Connection) -> None:
-    """Give scans from before there were projects one. Asks git nothing, because the folders may be gone."""
+    """Give scans that an older version stored a project. Asks git nothing, because the folders may be gone."""
     rows = db.execute("SELECT DISTINCT trim(json_extract(request, '$.source')) AS source FROM scans "
                       "WHERE project_id IS NULL").fetchall()
     for row in rows:
-        db.execute("UPDATE scans SET project_id = ? WHERE trim(json_extract(request, '$.source')) = ?",
+        db.execute("UPDATE scans SET project_id = ? WHERE project_id IS NULL AND trim(json_extract(request, '$.source')) = ?",
                    (_find_or_make(db, row["source"] or "", None), row["source"]))
 
 

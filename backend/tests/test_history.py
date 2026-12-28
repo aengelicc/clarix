@@ -475,6 +475,19 @@ def test_a_database_from_the_version_before_is_copied_and_upgraded(repo, tmp_pat
     assert len(list(folder.glob("clarix-before-*.db"))) == 1
 
 
+def test_scans_that_an_older_version_added_later_join_the_history(repo):
+    (repo / "a.py").write_text(EVAL)
+    first, second = _scan(repo), _scan(repo)
+    project = _project(first)
+    with database.connect() as db:  # what the older version leaves out
+        db.execute("UPDATE scans SET project_id = NULL, history_status = NULL WHERE id = ?", (second,))
+        db.execute("DELETE FROM history_scans WHERE scan_id = ?", (second,))
+    database.take_ownership()
+    database.release_ownership()
+    assert {s.project_id for s in scans.list_all()} == {project}
+    assert len(build_lifetime(project).scans) == 2
+
+
 def test_a_failed_upgrade_changes_nothing(tmp_path, monkeypatch):
     _make_old_database(tmp_path, [])
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
