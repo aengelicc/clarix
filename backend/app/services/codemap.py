@@ -76,7 +76,10 @@ class _Resolver:
             return set()
         else:
             # Absolute imports start at a folder that is not itself a package.
-            bases = [p for p in [folder, *folder.parents] if (p / "__init__.py").as_posix() not in self.files]
+            folders = [folder, *folder.parents]
+            packages = [p for p in folders if (p / "__init__.py").as_posix() in self.files]
+            # The outermost package can also be the folder that a project runs from.
+            bases = [p for p in folders if p not in packages] + packages[-1:]
         for base in bases:
             # "from package import name" can name a file or something defined in the package.
             found = {f for n in names if (f := self._module(base, [*parts, n]))}
@@ -373,6 +376,7 @@ def build(code: Path) -> dict:
             "most_used": [{"file": f, "used_by": n, "uses": len(edges[f])} for f, n in used_by.most_common(10)],
             "circles": sum(f["rule"] == "import-cycle" for f in findings),
         },
+        "uses": {f: sorted(targets) for f, targets in sorted(edges.items()) if targets},
         "findings": findings,
         "unread": unread,
         "reasons": reasons,

@@ -7,6 +7,7 @@ at. This module turns skipped files, unfinished rules and failed AI calls into
 import hashlib
 
 from app.core.models import (
+    AIStep,
     ComplianceChecklistItem,
     FileAnalysis,
     ScanCoverage,
@@ -39,6 +40,18 @@ def _was(n: int) -> str:
     return "was" if n == 1 else "were"
 
 
+def _step_notes(steps: list[AIStep]) -> list[str]:
+    """What the review across files left out."""
+    short = [s for s in steps if s.done < s.wanted]
+    topics = [s for s in short if s.id.startswith("topic:")]
+    notes = []
+    if topics:
+        parts = [f"{s.name.removeprefix('Related code ')} ({s.done:,} of {s.wanted:,} pieces{f', {s.problem}' if s.problem else ''})" for s in topics]
+        notes.append(f"The AI did not compare all related code {', '.join(parts)}.")
+    return notes + [f"{s.name}: {s.done:,} of {_count(s.wanted, 'finding')}{f', because {s.problem}' if s.problem else ''}."
+                    for s in short if s not in topics]
+
+
 def _notes(c: ScanCoverage) -> list[str]:
     notes = []
     if c.files_not_scanned:
@@ -69,6 +82,7 @@ def _notes(c: ScanCoverage) -> list[str]:
         if c.ai.files_not_reviewed:
             n = len(c.ai.files_not_reviewed)
             notes.append(f"{_count(n, 'file')} had no AI review.")
+        notes += _step_notes(c.ai.steps)
         if c.ai.findings_dropped:
             n = c.ai.findings_dropped
             notes.append(f"{_count(n, 'AI finding')} {_was(n)} unusable and left out.")

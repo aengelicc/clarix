@@ -410,7 +410,11 @@ export default function History({ projectId, onChanged, onGone }) {
       )}
 
       <FindingSection
-        title="Not confirmed as fixed" items={life.findings.filter((f) => f.state === 'unconfirmed')} open {...row}
+        title="The AI says these are fixed. Confirm them by hand" items={life.findings.filter((f) => f.ai_says_gone)} open {...row}
+        help="The AI looked for these exact problems again and did not find them. Its reason is with each one. They count as open until a person confirms the fix."
+      />
+      <FindingSection
+        title="Not confirmed as fixed" items={life.findings.filter((f) => f.state === 'unconfirmed' && !f.ai_says_gone)} open {...row}
         help="No longer reported, but no scan could show that they are gone. They count as open until a scan or a person settles them."
       />
       <FindingSection title="Open" items={life.findings.filter((f) => f.state === 'open')} open {...row} />

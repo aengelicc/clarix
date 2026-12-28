@@ -1,0 +1,13 @@
+{
+  "about": "One way to sign in checks that the account is active, and the other does not.",
+  "places": [
+    {
+      "file": "link_login.py",
+      "function": "sign_in_with_link"
+    },
+    {
+      "file": "password_login.py",
+      "function": "sign_in"
+    }
+  ]
+}

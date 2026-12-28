@@ -11,12 +11,26 @@ function dollars(value) {
 
 const count = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
 
+function acrossFiles(ai) {
+  const steps = ai.steps || [];
+  const topics = steps.filter((s) => s.id.startsWith('topic:') && s.done > 0);
+  const look = steps.find((s) => s.id === 'second-look');
+  const old = ai.old_findings || [];
+  const parts = [
+    topics.length > 0 && `compared code across files about ${topics.map((s) => s.name.replace('Related code about ', '')).join(', ')}`,
+    look?.done > 0 && `took a second look at ${count(look.done, 'serious finding')}`,
+    old.length > 0 && `checked ${count(old.length, 'AI finding')} from earlier scans (gone, according to the AI: ${old.filter((o) => o.answer === 'gone').length})`,
+  ].filter(Boolean);
+  return parts.length > 0 && `It also ${parts.join('; ')}.`;
+}
+
 export function aiReviewSummary(coverage) {
   const ai = coverage?.ai;
   if (!ai?.requested) return '';
   const leftOut = Object.entries(ai.left_out || {}).map(([kind, n]) => `${n.toLocaleString()} ${KINDS[kind]}`);
   return [
     leftOut.length > 0 && `Left out of the AI review on purpose: ${leftOut.join(', ')} files. The rules and scanners did check them.`,
+    acrossFiles(ai),
     ai.requests > 0 && `This scan used ${count(ai.requests, 'AI request')}, ${ai.input_tokens.toLocaleString()} input and ${ai.output_tokens.toLocaleString()} output tokens (${dollars(ai.cost_usd)}).`,
   ].filter(Boolean).join(' ');
 }
@@ -49,6 +63,7 @@ export default function AIReview({ scanId, coverage, config, onContinue }) {
 
   const choice = estimate.options.find((o) => o.model === model);
   const used = aiReviewSummary(coverage);
+  const filesLeft = estimate.files_reviewed < estimate.files;
   const start = async () => {
     setStarting(true);
     await onContinue({ llm_provider: provider, llm_model: model, max_cost_usd: Number(limit) || null });
@@ -67,7 +82,10 @@ export default function AIReview({ scanId, coverage, config, onContinue }) {
       {estimate.too_large > 0 && (
         <p className="text-sm text-slate-600">{estimate.too_large} more are over the size limit for AI review.</p>
       )}
-      {estimate.files_reviewed < estimate.files && (
+      {estimate.across_files_left && !filesLeft && (
+        <p className="text-sm text-slate-600">The comparison of code across files, or the second look at serious findings, is not complete.</p>
+      )}
+      {(filesLeft || estimate.across_files_left) && (
         <>
           <div className="flex flex-wrap items-end gap-3">
             <label className="text-xs font-medium text-slate-700">
@@ -93,7 +111,8 @@ export default function AIReview({ scanId, coverage, config, onContinue }) {
           </div>
           <p className="text-xs text-slate-500">
             About {count(choice?.requests || 0, 'request')}. The cost is an estimate, and the real one can be higher or lower. Files
-            that this model has already reviewed are not paid for again. It sends the files to {provider === 'anthropic' ? 'Anthropic' : 'OpenAI'} with
+            that this model has already reviewed are not paid for again. It includes comparing related code across files and a second look at
+            the serious findings known so far. It sends the files to {provider === 'anthropic' ? 'Anthropic' : 'OpenAI'} with
             the key from Analysis Settings, or the server&apos;s key, and replaces this report when done.
           </p>
         </>

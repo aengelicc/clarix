@@ -27,6 +27,18 @@ class Category(str, Enum):
     DEPLOYMENT = "deployment"
 
 
+class Place(BaseModel):
+    file: str
+    line: int | None = None
+
+
+class SecondLook(BaseModel):
+    """What the AI said when it was asked about one finding again. It never hides a finding or changes its severity."""
+    verdict: Literal["confirmed", "disputed", "unsure"]
+    reason: str = ""
+    proof: Place | None = None  # the line that shows it
+
+
 class Issue(BaseModel):
     category: Category
     severity: Severity
@@ -44,6 +56,8 @@ class Issue(BaseModel):
     cwe: str | None = None
     also_found_by: list[str] = Field(default_factory=list)  # rules that reported the same problem
     line_hash: str | None = None  # fingerprint of the line's text, to recognise it after it moves
+    other_places: list[Place] = Field(default_factory=list)  # that the problem is also about, such as the path that does it right
+    second_look: SecondLook | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -88,6 +102,26 @@ class UncheckedFile(BaseModel):
     reason: str
 
 
+class AIStep(BaseModel):
+    """One part of the AI review across files. See app/services/topic_review.py."""
+    id: str
+    name: str
+    wanted: int = 0  # pieces of code, or findings
+    done: int = 0
+    failed: bool = False  # asking again can help
+    problem: str = ""
+
+
+class OldFindingAnswer(BaseModel):
+    """What the AI said when it was asked whether a problem from an earlier scan is still there. It is evidence, not a decision."""
+    file: str
+    category: Category
+    description: str
+    answer: Literal["present", "gone", "unsure"]
+    reason: str = ""
+    line: int | None = None
+
+
 class AICoverage(BaseModel):
     requested: bool = False
     files_wanted: int = 0  # that this review is about
@@ -99,6 +133,8 @@ class AICoverage(BaseModel):
     architecture_status: Literal["not_run", "completed", "failed"] = "not_run"
     architecture_error: str = ""
     architecture_files: int = 0
+    steps: list[AIStep] = Field(default_factory=list)
+    old_findings: list[OldFindingAnswer] = Field(default_factory=list)
     # Used by this run. Replies read back from an earlier run are free and not counted.
     requests: int = 0
     input_tokens: int = 0
@@ -174,6 +210,25 @@ class CodeMap(BaseModel):
     most_used: list[CodeFile] = Field(default_factory=list)
 
 
+class RouteCheck(BaseModel):
+    name: str
+    where: Literal["route", "router", "registration", "app", "function"]
+    sure: bool = True  # False when the code does not show that it applies, or that it turns anyone away
+
+
+class WebRoute(BaseModel):
+    """One address of a web application. See app/services/routes.py."""
+    framework: str
+    method: str  # "*" for any
+    path: str
+    file: str
+    line: int
+    handler: str = ""
+    status: Literal["guarded", "open", "unknown"]
+    public: bool = False  # meant for everyone, going by its name or by what the code says
+    checks: list[RouteCheck] = Field(default_factory=list)
+
+
 class LanguageBreakdown(BaseModel):
     language: str
     file_count: int
@@ -197,6 +252,7 @@ class ProjectReport(BaseModel):
     cis_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
     coverage: ScanCoverage | None = None
     code_map: CodeMap | None = None
+    routes: list[WebRoute] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     generated_at: str = ""
 

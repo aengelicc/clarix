@@ -164,6 +164,11 @@ WEAKNESSES: dict[str, Weakness] = {
         (_HIPAA_ACCESS, _PCI_CODE, _GDPR, _SOC2_ACCESS, _A01, _CIS_DESIGN),
         rules=("soc2-003", "owasp-000", "cis-010"),
     ),
+    "missing-access-check": Weakness(
+        862, "Add the access check that the neighbors have, on the route or where its router is registered. "
+             "If everyone may use this, mark it as a false positive and say why.",
+        (_HIPAA_ACCESS, _PCI_CODE, _GDPR, _SOC2_ACCESS, _A01, _CIS_DESIGN), also_cwes=(306,),
+    ),
     "swallowed-exception": Weakness(
         390, "Handle the error, or at least log it.", (_A09,),
         rules=("soc2-004", "owasp-023", "cis-012"), also_cwes=(703,),
@@ -241,6 +246,7 @@ TITLES = {
     "cors": "Open CORS policy",
     "insecure-cookie": "Cookies without security flags",
     "idor": "Records served without an ownership check",
+    "missing-access-check": "Routes without an access check",
     "swallowed-exception": "Errors that are hidden",
     "missing-audit-log": "Missing audit logs",
     "auth-bypass": "Authentication bypass",

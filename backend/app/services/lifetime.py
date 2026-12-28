@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.core.models import SEVERITY_ORDER, Category, Issue, ScanCoverage
 from app.services import database, history
-from app.services.compare import path_of
+from app.services.compare import AI_SAYS_GONE, path_of
 from app.services.history import DECIDED, Finding, HistoryError, by_severity, state_on
 
 _OLDEST = 20
@@ -53,6 +53,7 @@ class LifetimeFinding(BaseModel):
     times_reopened: int = 0
     note: str = ""  # the latest note, or why it is not confirmed
     decision: Happened | None = None  # the one that counts now
+    ai_says_gone: bool = False  # not confirmed, and the AI looked for this exact problem again
     expired: bool = False  # it was an accepted risk, and the date has passed
     events: list[Happened] = Field(default_factory=list)  # without scans that only saw it again
 
@@ -191,7 +192,7 @@ class _Track:
         self.decision: Happened | None = None
         self.reopened = 0
         self.reopened_in_period = False
-        self.note = ""
+        self.note = self.why_unconfirmed = ""
         self.happened: list[Happened] = []
 
     def apply(self, e, scan, in_period: bool) -> Remediation | None:
@@ -228,7 +229,7 @@ class _Track:
                     self.fix.came_back = e["at"]
             self.fix = None
         elif event == "unconfirmed":
-            self.note = e["reason"]
+            self.note = self.why_unconfirmed = e["reason"]
         elif event in DECIDED:
             self.decision = what
         elif event == "fixed":
@@ -258,7 +259,8 @@ class _Track:
             first_seen=self.finding.first_seen, first_commit=self.first_commit, last_seen=self.last_seen,
             fixed_at=self.fix.fixed_at if self.fix else None, fixed_commit=self.fix.fixed_commit if self.fix else None,
             days_open=self.fix.days_open if self.fix else _days(self.opened_at, end), times_reopened=self.reopened,
-            note=self.note, decision=self.decision, expired=state != self.state, events=self.happened,
+            note=self.note, decision=self.decision,
+            ai_says_gone=state == "unconfirmed" and self.why_unconfirmed.startswith(AI_SAYS_GONE), expired=state != self.state, events=self.happened,
         )
 
 

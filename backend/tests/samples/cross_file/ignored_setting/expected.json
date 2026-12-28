@@ -1,0 +1,13 @@
+{
+  "about": "A setting that masks personal data is used by one export, and ignored by another.",
+  "places": [
+    {
+      "file": "nightly_file.py",
+      "function": "nightly_file"
+    },
+    {
+      "file": "orders_page.py",
+      "function": "export_orders"
+    }
+  ]
+}

@@ -12,8 +12,61 @@ function Count({ label, value }) {
   );
 }
 
-export default function ArchitectureMap({ map }) {
-  if (!map) {
+const STATUS = {
+  open: { label: 'No check found', color: 'text-red-700' },
+  unknown: { label: 'Unknown', color: 'text-amber-700' },
+  guarded: { label: 'Has a check', color: 'text-emerald-700' },
+};
+const WHERE = {
+  route: 'on the route', router: 'on its router', registration: 'where its router is registered', app: 'on the whole application', function: 'in the function',
+};
+const MAX_ROUTES = 200;
+
+function RouteTable({ routes }) {
+  const order = Object.keys(STATUS);
+  const rank = (r) => (r.public ? order.length : order.indexOf(r.status));
+  const sorted = [...routes].sort((a, b) => rank(a) - rank(b));
+  return (
+    <div className="card">
+      <h3 className="font-semibold text-slate-900">Web routes and their access checks</h3>
+      <p className="text-xs text-slate-500 mb-3">
+        Read from the code of FastAPI, Flask, Django and Express applications. It shows that a check is there, not that it is the right one.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-slate-500 border-b border-slate-200">
+              <th className="py-2 pr-4 font-medium">Route</th>
+              <th className="py-2 pr-4 font-medium">Place</th>
+              <th className="py-2 pr-4 font-medium">Access check</th>
+              <th className="py-2 font-medium">Checks found</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.slice(0, MAX_ROUTES).map((r, i) => (
+              <tr key={i} className="border-b border-slate-100 align-top">
+                <td className="py-2 pr-4 font-mono text-xs break-all">{r.method} {r.path}</td>
+                <td className="py-2 pr-4 font-mono text-xs break-all">{r.file}:{r.line}</td>
+                <td className={`py-2 pr-4 text-xs ${r.public ? 'text-slate-600' : STATUS[r.status].color}`}>
+                  {STATUS[r.status].label}{r.public && r.status === 'open' && ', meant for everyone'}
+                </td>
+                <td className="py-2 text-xs text-slate-600">
+                  {r.checks.map((c) => `${c.name} (${WHERE[c.where]}${c.sure ? '' : ', may not always apply'})`).join(', ')}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {routes.length > MAX_ROUTES && (
+        <p className="text-xs text-slate-500 mt-2">{(routes.length - MAX_ROUTES).toLocaleString()} more are in the JSON export.</p>
+      )}
+    </div>
+  );
+}
+
+export default function ArchitectureMap({ map, routes = [] }) {
+  if (!map && !routes.length) {
     return (
       <div className="card text-center py-12">
         <Network size={48} className="text-slate-300 mx-auto mb-4" />
@@ -28,6 +81,15 @@ export default function ArchitectureMap({ map }) {
 
   return (
     <div className="space-y-4">
+      {map && <CodeMap map={map} />}
+      {routes.length > 0 && <RouteTable routes={routes} />}
+    </div>
+  );
+}
+
+function CodeMap({ map }) {
+  return (
+    <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Count label="Files on the map" value={map.files} />
         <Count label="Lines" value={map.lines} />
@@ -87,6 +149,6 @@ export default function ArchitectureMap({ map }) {
           </ul>
         </div>
       )}
-    </div>
+    </>
   );
 }

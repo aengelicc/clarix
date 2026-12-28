@@ -8,7 +8,16 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from html import escape
 
-from app.core.models import SEVERITY_ORDER, Category, Issue, ProjectReport, ScanCoverage, SuppressedFinding
+from app.core.models import (
+    SEVERITY_ORDER,
+    Category,
+    Issue,
+    Place,
+    ProjectReport,
+    ScanCoverage,
+    SuppressedFinding,
+    WebRoute,
+)
 from app.services.compare import ComparedFinding, Comparison, facts, findings
 from app.services.frameworks import FRAMEWORKS, checklist, get_framework
 from app.services.load_test import LoadTestResult
@@ -47,8 +56,12 @@ def _list(items: Iterable[str]) -> str:
     return "<ul>" + "".join(f"<li>{escape(i)}</li>" for i in items) + "</ul>"
 
 
+def _code(place: Place | Issue | WebRoute) -> str:
+    return f"<code>{escape(place.file)}{f':{place.line}' if place.line else ''}</code>"
+
+
 def _place(issue: Issue) -> str:
-    return f"<code>{escape(issue.file)}{f':{issue.line}' if issue.line else ''}</code>"
+    return _code(issue)
 
 
 def _severity(issue: Issue) -> str:
@@ -70,6 +83,10 @@ def _finding_table(items: Sequence[ComparedFinding], keys: Sequence[str], with_f
     for item in items:
         i = item.issue
         text = escape(i.description)
+        if i.other_places:
+            text += "<br>Also: " + ", ".join(_code(p) for p in i.other_places)
+        if look := i.second_look:
+            text += f"<br>AI second look: <strong>{look.verdict}</strong>. {escape(look.reason)}" + (f" See {_code(look.proof)}." if look.proof else "")
         if item.reason:
             text += f"<br><em>{escape(item.reason)}</em>"
         if with_fix:
@@ -84,6 +101,19 @@ def _accepted_table(items: Sequence[SuppressedFinding]) -> str:
          escape(" ".join(x for x in (s.marked_by, s.marked_at[:10]) if x)))
         for s in items
     ])
+
+
+_ROUTE_STATUS = {"guarded": "Has a check", "open": "No check found", "unknown": "Unknown"}
+_MAX_ROUTES = 500
+
+
+def _routes(routes: Sequence[WebRoute]) -> str:
+    rows = [(escape(r.method), f"<code>{escape(r.path)}</code>", _code(r),
+             _ROUTE_STATUS[r.status] + (", meant for everyone" if r.status == "open" and r.public else ""),
+             escape(", ".join(f"{c.name} ({c.where}{'' if c.sure else ', may not always apply'})" for c in r.checks)))
+            for r in sorted(routes, key=lambda r: r.status == "guarded")[:_MAX_ROUTES]]
+    more = f"<p>{len(routes) - _MAX_ROUTES:,} more are in the JSON report.</p>" if len(routes) > _MAX_ROUTES else ""
+    return _table(("Method", "Address", "Place", "Access check", "Checks found"), rows) + more
 
 
 def _by_severity(issues: Iterable[Issue]) -> list[str]:
@@ -285,5 +315,9 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     out.append(f"<h2>{8 if comparison else 7}. Speed and structure</h2><p class='note'>These are not security "
                "findings and are not counted above.</p>")
     out.append(_quality(quality, load_test))
+    if report.routes:
+        out.append(f"<h2>{9 if comparison else 8}. Web routes and their access checks</h2><p class='note'>Read from the code of FastAPI, "
+                   "Flask, Django and Express applications, without running it. It shows that a check is there, and not that it is "
+                   "the right one.</p>" + _routes(report.routes))
     out.append("</body></html>")
     return "\n".join(out)

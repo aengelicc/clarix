@@ -22,6 +22,14 @@ const CATEGORY_COLORS = {
   deployment: 'bg-indigo-100 text-indigo-700',
 };
 
+export const VERDICTS = { confirmed: 'AI confirms', disputed: 'AI disputes this', unsure: 'AI is unsure' };
+const VERDICT_COLORS = {
+  confirmed: 'bg-slate-100 text-slate-700 border-slate-200',
+  disputed: 'bg-amber-100 text-amber-800 border-amber-200',
+  unsure: 'bg-slate-100 text-slate-600 border-slate-200',
+};
+export const placeOf = ({ file, line }) => `${file}${line ? `:${line}` : ''}`;
+
 function ComplianceBadge({ complianceRef }) {
   if (!complianceRef) return null;
   const upper = complianceRef.toUpperCase();
@@ -157,8 +165,11 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
                   {(issue.compliance_ref || issue.hipaa_reference) && (
                     <ComplianceBadge complianceRef={issue.compliance_ref || issue.hipaa_reference} />
                   )}
+                  {issue.second_look && (
+                    <span className={`badge ${VERDICT_COLORS[issue.second_look.verdict]}`}>{VERDICTS[issue.second_look.verdict]}</span>
+                  )}
                   <span className="text-xs text-slate-500 font-mono">
-                    {issue.file}{issue.line ? `:${issue.line}` : ''}
+                    {[issue, ...(issue.other_places || [])].map(placeOf).join(' and ')}
                   </span>
                 </div>
                 <p className="text-sm text-slate-900 leading-relaxed">
@@ -176,6 +187,18 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
                   <h4 className="text-sm font-medium text-slate-900 mb-1">Recommendation</h4>
                   <p className="text-sm text-slate-700">{issue.recommendation}</p>
                 </div>
+                {issue.second_look && (
+                  <div className="mt-3 text-sm text-slate-700">
+                    <h4 className="text-xs font-medium text-slate-500 mb-1 uppercase tracking-wider">
+                      Second look: {VERDICTS[issue.second_look.verdict]}
+                    </h4>
+                    <p>
+                      {issue.second_look.reason}
+                      {issue.second_look.proof && <> See <span className="font-mono text-xs">{placeOf(issue.second_look.proof)}</span>.</>}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-1">The finding still counts. Only a person can mark it as a false positive.</p>
+                  </div>
+                )}
                 {issue.compliance_refs?.length > 0 && (
                   <div className="mt-3">
                     <h4 className="text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">Compliance</h4>
