@@ -1,5 +1,5 @@
 import { useState, Component } from 'react';
-import { ArrowLeft, Download, FileText, Code2, Shield, Bug, Zap, Hammer, HeartPulse, AlertOctagon, Settings2, ListChecks, GitCompare, Network, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Code2, Shield, Bug, Zap, Hammer, HeartPulse, AlertOctagon, Settings2, ListChecks, GitCompare, History as HistoryIcon, Network, RefreshCw } from 'lucide-react';
 
 class TabErrorBoundary extends Component {
   constructor(props) {
@@ -35,6 +35,7 @@ import ArchitectureMap from './ArchitectureMap';
 import Changes from './Changes';
 import { MarkList } from './FalsePositives';
 import FixPlan from './FixPlan';
+import History from './History';
 import LoadTests from './LoadTests';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
@@ -47,6 +48,7 @@ const TABS = [
   { id: 'overview', label: 'Overview', icon: FileText },
   { id: 'plan', label: 'Fix plan', icon: ListChecks },
   { id: 'changes', label: 'Changes and audit', icon: GitCompare },
+  { id: 'history', label: 'History', icon: HistoryIcon },
   { id: 'security', label: 'Security', icon: Shield },
   { id: 'bugs', label: 'Bugs', icon: Bug },
   { id: 'performance', label: 'Performance', icon: Zap },
@@ -57,9 +59,10 @@ const TABS = [
   { id: 'rules', label: 'Rules', icon: Settings2 },
 ];
 
-export default function Dashboard({ report, scanId, scans, config, error, onContinueAI, onRescan, onReset }) {
+export default function Dashboard({ report, scanId, scans, config, error, onContinueAI, onRescan, onChanged, onProjectGone, onReset }) {
   const [activeTab, setActiveTab] = useState('overview');
   const marks = useMarks(scanId);
+  const projectId = scans.find((s) => s.id === scanId)?.project_id;
   const aiReviewed = report.coverage?.ai.files_reviewed > 0;
   const speedChecked = aiReviewed || report.coverage?.scanners?.some(
     (s) => ['ruff', 'oxlint', 'codemap'].includes(s.id) && ['completed', 'partial'].includes(s.status),
@@ -196,6 +199,7 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
               <MarkList marks={marks} />
             </div>
           )}
+          {activeTab === 'history' && projectId && <History projectId={projectId} onChanged={onChanged} onGone={onProjectGone} />}
           {activeTab === 'security' && <IssueList issues={getIssuesByCategory(report, 'security')} title="Security Findings" marks={marks} />}
           {activeTab === 'bugs' && <IssueList issues={getIssuesByCategory(report, 'bug')} title="Bugs" marks={marks} notChecked={!aiReviewed} />}
           {activeTab === 'performance' && (

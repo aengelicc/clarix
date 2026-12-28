@@ -24,7 +24,7 @@ _SCANNER_STATUS = {
     "completed": "Ran", "partial": "Ran, some files not read", "failed": "Failed", "missing": "Not installed",
     "not_applicable": "No files for it to check",
 }
-_STYLE = """
+STYLE = """
 body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1e293b;max-width:1000px;margin:32px auto;padding:0 20px}
 h1{font-size:26px;margin-bottom:4px}h2{font-size:19px;margin-top:36px;border-bottom:2px solid #cbd5e1;padding-bottom:4px}
 h3{font-size:15px;margin-top:24px}p.note{color:#475569}
@@ -180,7 +180,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     scan = facts(report)
     out = [
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
-        f"<title>Security scan report: {escape(report.repo_name)}</title><style>{_STYLE}</style></head><body>",
+        f"<title>Security scan report: {escape(report.repo_name)}</title><style>{STYLE}</style></head><body>",
         f"<h1>Security scan report: {escape(report.repo_name)}</h1><p>{escape(scope)}</p>",
     ]
 
@@ -222,7 +222,8 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     out.append("<h2>2. What was scanned</h2>")
     details = [("Project", escape(report.repo_name)), ("Scan finished", escape(scan.generated_at))]
     if scan.commit:
-        details.append(("Commit", f"<code>{escape(scan.commit)}</code>"))
+        details.append(("Commit", f"<code>{escape(scan.commit)}</code>"
+                        + (", with changes that were not committed" if scan.uncommitted else "")))
     if scan.source_sha256:
         details.append(("Fingerprint of the scanned files (SHA-256)", f"<code>{escape(scan.source_sha256)}</code>"))
     if comparison:

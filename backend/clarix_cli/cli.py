@@ -6,6 +6,10 @@ Subcommands:
 - plan    Turn a JSON report into a list of fix tasks, with AI steps if asked.
 - compare Show what was fixed, what is left and what is new between two JSON reports.
 - audit   Write an HTML report for an auditor from a JSON report.
+- import  Add a saved JSON report to the history of a project.
+- history What became of the findings of a project. Without a project, lists them all.
+- decisions import  Record decisions made elsewhere, from a CSV file.
+- report  Write the lifetime report of a project.
 - load    Measure how a running application copes with more and more users.
 - rules   List all built-in rules (or filter by scanner).
 - version Print the Clarix version and exit.
@@ -133,6 +137,42 @@ def _build_parser() -> argparse.ArgumentParser:
     audit.add_argument("--baseline", default=None, metavar="REPORT", help="JSON report of an earlier scan.")
     audit.add_argument("--framework", choices=frameworks, default=None, help="Only this framework (default: all).")
     audit.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
+
+    # --- history ------------------------------------------------------------
+    scan.add_argument(
+        "--save", action="store_true",
+        help="Keep the report, and add it to the history of the project. Everything that the scan found is kept, "
+             "whatever --severity-threshold is.",
+    )
+    scan.add_argument("--label", default=None, metavar="TEXT", help="Name this scan in the history, for example v2.4. Needs --save.")
+
+    add = sub.add_parser("import", help="Add a saved JSON report to the history of a project.")
+    add.add_argument("report", help="JSON report from `clarix scan --format json`, or from the web app.")
+    add.add_argument("--project", required=True, metavar="NAME", help="Its name, address, folder or id. A new name makes a new project.")
+    add.add_argument("--label", default=None, metavar="TEXT", help="Name this scan in the history, for example v2.4.")
+
+    past = sub.add_parser("history", help="Show what became of the findings of a project.")
+    past.add_argument("project", nargs="?", default=None, metavar="PROJECT",
+                      help="Its name, address, folder or id. Leave it out to list the projects.")
+
+    decisions = sub.add_parser("decisions", help="Record decisions that were made elsewhere.")
+    csv_file = decisions.add_subparsers(dest="action", required=True).add_parser(
+        "import", help="Read decisions from a CSV file.",
+        description="Columns: file, line, rule, description, decision, reason, decided_by, date, owner, until. A decision is "
+                    "false_positive, accepted_risk, not_applicable, fixed, reopened or note. An accepted risk needs an owner "
+                    "and an until date. Shows what would be recorded, and records it only with --apply.",
+    )
+    csv_file.add_argument("file", help="CSV file, for example a filled-in CSV report of `clarix report`.")
+    csv_file.add_argument("--project", required=True, metavar="NAME", help="Its name, address, folder or id.")
+    csv_file.add_argument("--apply", action="store_true", help="Record the rows that match one finding.")
+
+    lifetime = sub.add_parser("report", help="Write the lifetime report of a project.")
+    lifetime.add_argument("project", metavar="PROJECT", help="Its name, address, folder or id.")
+    lifetime.add_argument("--lifetime", action="store_true", help="The lifetime report. This is the default, and the only kind.")
+    lifetime.add_argument("--format", "-f", choices=("html", "csv", "json", "docx"), default="html")
+    lifetime.add_argument("--from", dest="start", default=None, metavar="DATE|LABEL", help="Start, such as 2026-12-01 or v2.3.")
+    lifetime.add_argument("--to", dest="end", default=None, metavar="DATE|LABEL", help="End. The day itself is included.")
+    lifetime.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout. Needed for docx.")
 
     # --- rules --------------------------------------------------------------
     rules = sub.add_parser("rules", help="List built-in rules.")
@@ -266,12 +306,17 @@ def _run_scan(args: argparse.Namespace) -> int:
     from app.services.compare import compare, files_with_findings
     from app.services.external_scanners import select
     from app.services.file_utils import discover_files, no_files_message
-    from app.services.ingestion import project_key
+    from app.services.git_info import read_checkout
+    from app.services.projects import keys_of_source
     from app.services.sarif import all_issues
 
     path = Path(args.path).resolve()
     if not path.exists() or not path.is_dir():
         print(f"error: path does not exist or is not a directory: {path}", file=sys.stderr)
+        return EXIT_USAGE
+
+    if args.label and not args.save:
+        print("error: --label needs --save.", file=sys.stderr)
         return EXIT_USAGE
 
     try:
@@ -304,8 +349,18 @@ def _run_scan(args: argparse.Namespace) -> int:
         print(f"error: {no_files_message(discovery)}", file=sys.stderr)
         return EXIT_SCAN_ERROR
 
+    project_id, names = None, keys_of_source(args.path)
+    earlier_files = files_with_findings(baseline) if baseline else set()
+    if args.save:
+        from app.services import history, projects
+        project_id = projects.for_source(args.path)
+        names = projects.keys(project_id)
+        history.catch_up(project_id)
+        earlier_files |= history.files_to_follow(project_id)
+    checkout = read_checkout(path)  # before the scan, which can take a while
+
     analyzer = CodeAnalyzer(  # CLI is static-only by design
-        project=project_key(args.path),
+        project=names,
         llm_client=None,
         scanners=scanners,
         scanner_options={
@@ -320,11 +375,20 @@ def _run_scan(args: argparse.Namespace) -> int:
             source_type="local",
             mode="static",
             discovery=discovery,
-            earlier_files=files_with_findings(baseline) if baseline else (),
+            earlier_files=earlier_files,
         )
     except Exception as e:
         print(f"error: scan failed: {e}", file=sys.stderr)
         return EXIT_SCAN_ERROR
+
+    report.metadata |= checkout.metadata()
+
+    if project_id:
+        from app.core.models import AnalyzeRequest
+        from app.services import scans
+        scans.store(report, AnalyzeRequest.model_validate({
+            "source": str(path), "source_type": "local", "analysis_mode": "static", "label": args.label}), project_id)
+        print(f"Saved to the history of {projects.name_of(project_id)}. See it with: clarix history {project_id}", file=sys.stderr)
 
     issues = _filter_issues(all_issues(report), args.severity_threshold)
 
@@ -443,6 +507,102 @@ def _run_compare(args: argparse.Namespace) -> int:
     return EXIT_FINDINGS if result.new else EXIT_OK
 
 
+def _run_import(args: argparse.Namespace) -> int:
+    from app.core.models import AnalyzeRequest
+    from app.services import history, projects, scans
+    report = _read_report(args.report)
+    if not report:
+        return EXIT_USAGE
+    history.check_report(report)
+    project_id, created = projects.find_or_create(args.project)
+    mode = str(report.metadata.get("analysis_mode"))
+    scan_id = scans.store(report, AnalyzeRequest.model_validate({
+        "source": f"{projects.IMPORTED}{project_id}", "source_type": "imported", "label": args.label,
+        "analysis_mode": mode if mode in ("static", "per_file", "bundle") else "static",
+    }), project_id)
+    if created:
+        print(f"Made a new project called {args.project.strip()}.")
+    print(f"Added the report of {report.generated_at[:19]}." if scan_id else "The project has this report already. Nothing changed.")
+    return EXIT_OK
+
+
+def _run_history(args: argparse.Namespace) -> int:
+    from app.services import lifetime, projects
+    if not args.project:
+        listed = lifetime.list_projects()
+        for p in listed:
+            print(f"{p.id}  {p.open:>5} open  {p.scans:>3} scan{' ' if p.scans == 1 else 's'}  last {(p.last_scan or 'never')[:10]:<10}  {p.name}")
+        if not listed:
+            print("There are no projects yet. Make one with: clarix scan PATH --save")
+        return EXIT_OK
+    life = lifetime.build_lifetime(projects.find(args.project))
+    s = life.summary
+    lines = [f"{life.project}: {s.open} open ({', '.join(f'{n} {name}' for name, n in s.open_by_severity.items() if n) or 'none'}), "
+             f"{s.fixed} fixed, {s.reopened} came back, {s.unconfirmed} not confirmed as fixed, {s.accepted_risk} accepted, "
+             f"{s.false_positive} false positives, {s.not_applicable} not applicable.", "",
+             f"{'scan':<17} {'open':>5} {'new':>5} {'fixed':>5} {'back':>5}  commit      label"]
+    for x in life.scans:
+        lines.append(f"{x.at[:16].replace('T', ' '):<17} {sum(x.open.values()):>5} {x.opened:>5} {x.fixed:>5} {x.reopened:>5}  "
+                     f"{(x.commit or '-')[:10]:<10}{'*' if x.uncommitted else ' '} {x.label or ''}".rstrip())
+        lines += [f"{'':<18}checked less than other scans: {'; '.join(x.checked_less)}"] if x.checked_less else []
+    if any(x.uncommitted for x in life.scans):
+        lines.append("* with uncommitted changes")
+    for title, items in (("Open the longest", life.oldest_open), ("Came back after a fix", life.reopened)):
+        if items:
+            lines += ["", f"{title}:"]
+        for f in items:
+            place = f.file + (f":{f.line}" if f.line else "")
+            lines.append(f"  {f.severity.upper():>8s}  since {f.first_seen[:10]}  {place}  {f.description}")
+            if f.note:
+                lines.append(f"            {f.note}")
+    lines += [f"note: {n}" for n in life.not_included]
+    print("\n".join(lines))
+    return EXIT_OK
+
+
+def _run_decisions(args: argparse.Namespace) -> int:
+    from app.services import decisions, projects
+    project_id = projects.find(args.project)
+    try:
+        text = Path(args.file).read_text(encoding="utf-8-sig")
+    except OSError as e:
+        print(f"error: cannot read {args.file}: {e.strerror}", file=sys.stderr)
+        return EXIT_USAGE
+    except UnicodeDecodeError:
+        print(f"error: {args.file} is not saved as UTF-8. In Excel, choose the file type 'CSV UTF-8'.", file=sys.stderr)
+        return EXIT_USAGE
+    found = decisions.read_csv(project_id, text)
+    done = decisions.apply(project_id, found) if args.apply else 0
+    print(f"Recorded {done}." if args.apply else f"{len(found.matched)} would be recorded:")
+    for row in found.matched:
+        assert row.decision
+        print(f"  line {row.number}: {row.decision.decision}  {row.text}" + (f"\n            {row.note}" if row.note else ""))
+    if found.known:
+        print(f"{len(found.known)} recorded before.")
+    if found.unmatched:
+        print(f"{len(found.unmatched)} not used:")
+    for row in found.unmatched:
+        print(f"  line {row.number}: {row.text}\n            {row.note}")
+    if found.matched and not args.apply:
+        print("Nothing was changed. Run it again with --apply to record these.")
+    return EXIT_OK
+
+
+def _run_report(args: argparse.Namespace) -> int:
+    from app.services import projects
+    from app.services.lifetime import build_lifetime
+    from app.services.lifetime_report import render
+    if args.format == "docx" and not args.output:
+        print("error: a Word file needs --output FILE.", file=sys.stderr)
+        return EXIT_USAGE
+    content = render(build_lifetime(projects.find(args.project), args.start, args.end), args.format)
+    if args.output:
+        Path(args.output).write_bytes(content)
+    else:
+        print(content.decode("utf-8-sig"))
+    return EXIT_OK
+
+
 def _run_audit(args: argparse.Namespace) -> int:
     from app.services.audit_report import build_audit_report
     from app.services.compare import compare
@@ -544,10 +704,12 @@ def _run_rules(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from app.services.history import HistoryError
     from app.services.json_store import StoreError
+    from app.services.projects import ProjectNotFound
     try:
         return _run(argv)
-    except StoreError as e:
+    except (StoreError, HistoryError, ProjectNotFound) as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
 
@@ -567,6 +729,14 @@ def _run(argv: Sequence[str] | None) -> int:
         return _run_compare(args)
     if args.command == "audit":
         return _run_audit(args)
+    if args.command == "import":
+        return _run_import(args)
+    if args.command == "history":
+        return _run_history(args)
+    if args.command == "decisions":
+        return _run_decisions(args)
+    if args.command == "report":
+        return _run_report(args)
     if args.command == "load":
         return _run_load(args)
     if args.command == "scanners":

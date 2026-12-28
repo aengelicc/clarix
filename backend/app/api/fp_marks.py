@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app.core.fp_models import FPMark, FPMarkCreate, FPMarkList
-from app.services import fp_store
+from app.services import fp_store, history
 from app.services.ingestion import IngestionError, project_key
 
 router = APIRouter()
@@ -34,6 +34,7 @@ def add_fp_mark(body: FPMarkCreate):
     except (ValueError, IngestionError) as e:
         # Validation: file_path required, exactly one of rule_id / description_hash
         raise HTTPException(status_code=400, detail=str(e)) from e
+    history.sync_marks()
     return FPMark(**mark)
 
 
@@ -43,4 +44,5 @@ def remove_fp_mark(mark_id: str):
     removed = fp_store.remove_mark(mark_id)
     if not removed:
         raise HTTPException(status_code=404, detail=f"FP mark {mark_id!r} not found")
+    history.sync_marks()
     return None

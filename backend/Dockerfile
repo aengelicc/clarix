@@ -24,7 +24,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY app/ ./app/
 COPY clarix_cli/ ./clarix_cli/
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[docx]"
 
 # ---- external scanners ------------------------------------------------------
 # Separate programs with their own licenses. Checkov and njsscan get their own

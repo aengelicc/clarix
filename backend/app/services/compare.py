@@ -5,7 +5,7 @@ really looked for it again. When its file was left out, its rule was off or its
 scanner did not run, it is "unconfirmed" and still counts as not fixed.
 """
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -28,6 +28,7 @@ class ComparedFinding(BaseModel):
 class ScanFacts(BaseModel):
     generated_at: str
     commit: str | None = None
+    uncommitted: bool = False  # the folder also held changes that are not in the commit
     source_sha256: str | None = None
 
 
@@ -44,6 +45,7 @@ class Comparison(BaseModel):
 
 def facts(report: ProjectReport) -> ScanFacts:
     return ScanFacts(generated_at=report.generated_at, commit=report.metadata.get("commit"),
+                     uncommitted=bool(report.metadata.get("uncommitted_changes")),
                      source_sha256=report.metadata.get("source_sha256"))
 
 
@@ -53,14 +55,14 @@ def findings(report: ProjectReport) -> list[Issue]:
 
 
 def files_with_findings(report: ProjectReport) -> set[str]:
-    return {_path(i) for i in findings(report)}
+    return {path_of(i) for i in findings(report)}
 
 
-def _path(issue: Issue) -> str:
+def path_of(issue: Issue) -> str:
     return issue.file.replace("\\", "/")
 
 
-def _kind(issue: Issue) -> tuple:
+def kind_of(issue: Issue) -> tuple:
     """What the finding is about. Another rule or scanner may report the same kind next time."""
     if issue.source == "llm":
         return ("llm", issue.category.value)
@@ -71,13 +73,13 @@ def _kind(issue: Issue) -> tuple:
     return (issue.rule_id,)
 
 
-def _similar_ai_finding(a: Issue, b: Issue) -> bool:
+def similar_ai_finding(a: Issue, b: Issue) -> bool:
     """The AI words the same finding differently each time."""
     close = a.line is not None and b.line is not None and abs(a.line - b.line) <= 3
     return SequenceMatcher(None, a.description, b.description).ratio() >= (0.4 if close else 0.7)
 
 
-class _Matcher:
+class Matcher:
     def __init__(self, earlier: list[Issue], later: list[Issue]):
         self.earlier, self.later = earlier, later
         self.pairs: list[tuple[Issue, Issue]] = []
@@ -103,23 +105,23 @@ class _Matcher:
         self.later = [i for i in self.later if id(i) not in used]
 
 
-def _match(earlier: list[Issue], later: list[Issue], moved_from: set[str], moved_to: set[str]) -> _Matcher:
-    m = _Matcher(earlier, later)
+def _match(earlier: list[Issue], later: list[Issue], moved_from: set[str], moved_to: set[str]) -> Matcher:
+    m = Matcher(earlier, later)
     # The same text on the same kind of finding, wherever it moved in the file.
-    m.pair(lambda i: (_path(i), _kind(i), i.line_hash) if i.line_hash else None)
-    m.pair(lambda i: (_path(i), _kind(i), i.description) if i.source == "llm" else None)
-    m.pair(lambda i: (_path(i), _kind(i)) if i.source == "llm" else None, same=_similar_ai_finding)
+    m.pair(lambda i: (path_of(i), kind_of(i), i.line_hash) if i.line_hash else None)
+    m.pair(lambda i: (path_of(i), kind_of(i), i.description) if i.source == "llm" else None)
+    m.pair(lambda i: (path_of(i), kind_of(i)) if i.source == "llm" else None, same=similar_ai_finding)
     # A line that was edited but is still reported.
-    m.pair(lambda i: (_path(i), _kind(i)) if i.source != "llm" else None)
+    m.pair(lambda i: (path_of(i), kind_of(i)) if i.source != "llm" else None)
 
     # A file that was renamed.
     def renamed(issue: Issue) -> tuple | None:
-        return (_kind(issue), issue.line_hash) if issue.line_hash and _path(issue) in moved_from | moved_to else None
+        return (kind_of(issue), issue.line_hash) if issue.line_hash and path_of(issue) in moved_from | moved_to else None
     m.pair(renamed)
     return m
 
 
-class _Coverage:
+class Coverage:
     """Answers whether one report could have shown a finding."""
 
     def __init__(self, report: ProjectReport):
@@ -129,10 +131,14 @@ class _Coverage:
         self.not_scanned = {f.path: f.reason for f in self.c.files_not_scanned}
         self.partly = {f.path.replace("\\", "/") for f in self.c.files_partly_scanned}
         self.scanners = {s.id: s for s in self.c.scanners}
+        self.lowest = report.metadata.get("severity_threshold", "info")
 
-    def why_not_checked(self, issue: Issue, other: "_Coverage") -> str | None:
-        """The reason that this scan could have missed the finding, or None if it looked for it."""
-        path = _path(issue)
+    def why_not_checked(self, issue: Issue, rules_before: Mapping[str, str]) -> str | None:
+        """The reason that this scan could have missed the finding, or None if it looked for it.
+
+        `rules_before` has the fingerprints of the rules in the scan that reported it, like `ScanCoverage.rules_run`.
+        """
+        path = path_of(issue)
         state = self.c.earlier_files.get(path)
         if state == "gone":
             return None
@@ -140,25 +146,27 @@ class _Coverage:
             return f"The file was not scanned: {self.not_scanned[path]}."
         if state == "left_out":
             return "The file still exists but is left out of this scan, for example by .gitignore."
+        if SEVERITY_ORDER.index(issue.severity.value) < SEVERITY_ORDER.index(self.lowest):
+            return f"This report only lists findings from {self.lowest} severity up."
         if issue.source == "llm":
-            return self._why_ai_missed(path, other)
+            return self._why_ai_missed(path)
         for rule in [issue.rule_id or "", *issue.also_found_by]:
             scanner, _, external = rule.partition(":")
-            reason = self._why_scanner_missed(scanner, path) if external else self._why_rule_missed(rule, path, other)
+            reason = self._why_scanner_missed(scanner, path) if external else self._why_rule_missed(rule, path, rules_before)
             if reason:
                 return reason
         if path not in self.files and state is None:
             return "The file is not in this scan. Check that it was deleted."
         return None
 
-    def _why_rule_missed(self, rule: str, path: str, other: "_Coverage") -> str | None:
+    def _why_rule_missed(self, rule: str, path: str, rules_before: Mapping[str, str]) -> str | None:
         if path in self.partly:
             return "Some rules timed out on this file."
         if not self.c.rules_run:
             return None if self.c.rules_enabled == self.c.rules_total else "Some rules were turned off."
         if rule not in self.c.rules_run:
             return f"Rule {rule} was turned off or did not exist."
-        if other.c.rules_run.get(rule, self.c.rules_run[rule]) != self.c.rules_run[rule]:
+        if rules_before.get(rule, self.c.rules_run[rule]) != self.c.rules_run[rule]:
             return f"Rule {rule} was changed between the scans."
         return None
 
@@ -171,11 +179,24 @@ class _Coverage:
             return f"{name} could not read this file."
         return None
 
-    def _why_ai_missed(self, path: str, other: "_Coverage") -> str | None:
+    def _why_ai_missed(self, path: str) -> str | None:
         fa = self.files.get(path)
         if not fa or fa.ai_status != "reviewed":
             return "This file had no AI review."
         return "The AI did not report this again, which does not prove that it is fixed. Check it by hand."
+
+
+def why_maybe_not_new(issue: Issue, earlier: ProjectReport, old: Coverage, rules_now: Mapping[str, str]) -> str:
+    """Why a finding that the earlier scan does not have can still be older than that scan, if it can."""
+    if issue.source == "llm":
+        return ""
+    if path_of(issue) in old.files or issue.rule_id and ":" in issue.rule_id:
+        missed = old.why_not_checked(issue, rules_now)
+        if missed and "Check that it was deleted" not in missed:
+            return f"It may not be new. In the earlier scan: {missed}"
+    elif not _reads(earlier, path_of(issue)):
+        return "It may not be new. This file type was not scanned before."
+    return ""
 
 
 def _reads(report: ProjectReport, path: str) -> bool:
@@ -216,12 +237,12 @@ def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
     if not earlier.coverage or not later.coverage:
         raise ValueError("One of these reports was made by a version of Clarix that did not record what it checked. "
                          "Scan again.")
-    old, now = _Coverage(earlier), _Coverage(later)
+    old, now = Coverage(earlier), Coverage(later)
     m = _match(findings(earlier), findings(later), old.files.keys() - now.files.keys(),
                now.files.keys() - old.files.keys())
     result = Comparison(earlier=facts(earlier), later=facts(later), notes=_settings_notes(earlier, later))
     result.remaining = [
-        ComparedFinding(issue=b, reason=f"Moved from {_path(a)}." if _path(a) != _path(b) else "") for a, b in m.pairs
+        ComparedFinding(issue=b, reason=f"Moved from {path_of(a)}." if path_of(a) != path_of(b) else "") for a, b in m.pairs
     ]
 
     # A finding that someone marked as a false positive was not fixed.
@@ -230,16 +251,16 @@ def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
     result.accepted = [marks[id(b)] for _, b in hidden.pairs]
 
     for issue in hidden.earlier:
-        before, after = old.files.get(_path(issue)), now.files.get(_path(issue))
+        before, after = old.files.get(path_of(issue)), now.files.get(path_of(issue))
         if issue.source == "llm" and before and after and before.sha256 and before.sha256 == after.sha256:
             result.unconfirmed.append(ComparedFinding(
                 issue=issue, reason="The AI did not report this again, but the file has not changed."))
             continue
-        reason = now.why_not_checked(issue, old)
+        reason = now.why_not_checked(issue, old.c.rules_run)
         if reason:
             result.unconfirmed.append(ComparedFinding(issue=issue, reason=reason))
         else:
-            gone = now.c.earlier_files.get(_path(issue)) == "gone"
+            gone = now.c.earlier_files.get(path_of(issue)) == "gone"
             why = ["The file was deleted."] if gone else []
             if issue.weakness == "secret":
                 why.append("The secret may still be in the git history, so check that it was revoked.")
@@ -251,12 +272,8 @@ def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
         reason = ""
         if id(issue) in accepted_before:
             reason = "It was marked as a false positive in the earlier scan."
-        elif issue.source != "llm" and (_path(issue) in old.files or issue.rule_id and ":" in issue.rule_id):
-            missed = old.why_not_checked(issue, now)
-            if missed and "Check that it was deleted" not in missed:
-                reason = f"It may not be new. In the earlier scan: {missed}"
-        elif issue.source != "llm" and not _reads(earlier, _path(issue)):
-            reason = "It may not be new. This file type was not scanned before."
+        else:
+            reason = why_maybe_not_new(issue, earlier, old, now.c.rules_run)
         result.new.append(ComparedFinding(issue=issue, reason=reason))
 
     for name in ("fixed", "unconfirmed", "remaining", "new"):
@@ -266,14 +283,3 @@ def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
 
 def load_report(text: str) -> ProjectReport:
     return ProjectReport.model_validate_json(text)
-
-
-def paths_from(texts: Iterable[str]) -> set[str]:
-    """Files with findings in saved reports. Reports that cannot be read are ignored."""
-    paths: set[str] = set()
-    for text in texts:
-        try:
-            paths |= files_with_findings(load_report(text))
-        except ValueError:
-            continue
-    return {p for p in paths if p and not Path(p).is_absolute()}

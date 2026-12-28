@@ -9,6 +9,7 @@ API keys and tokens are held in memory while a scan runs and are never saved.
 """
 import json
 import logging
+import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -16,9 +17,8 @@ from datetime import UTC, datetime
 
 from app.core.config import settings
 from app.core.models import AnalyzeRequest, ProjectReport, ScanSummary
-from app.services import database
+from app.services import database, history, projects
 from app.services.analyzer import ScanCancelled
-from app.services.compare import paths_from
 from app.services.fix_plan import FixPlan
 from app.services.ingestion import is_remote
 from app.services.pipeline import ScanError, run_analysis, scan_mode
@@ -40,6 +40,10 @@ class _Job:
     total: int = 0
 
 
+# Load tests belong to a source, and go when no scan of it is left.
+_DELETE_LOAD_TESTS = ("DELETE FROM load_tests WHERE status != 'running' AND source NOT IN "
+                      "(SELECT trim(json_extract(request, '$.source')) FROM scans)")
+
 _jobs: dict[str, _Job] = {}
 _jobs_lock = threading.Lock()
 _slots = threading.BoundedSemaphore(settings.max_concurrent_scans)
@@ -56,12 +60,44 @@ def _set_status(scan_id: str, status: str, error: str | None = None) -> None:
 
 
 def _save_report(scan_id: str, report: ProjectReport) -> None:
+    text = report.model_dump_json()
+    try:
+        with database.connect() as db:
+            _write_report(db, scan_id, report, text)
+            row = db.execute("SELECT project_id, request FROM scans WHERE id = ?", (scan_id,)).fetchone()
+            if row:
+                status = history.add_stored(db, row["project_id"], scan_id, text, json.loads(row["request"]).get("label"))
+                db.execute("UPDATE scans SET history_status = ? WHERE id = ?", (status, scan_id))
+    except Exception:
+        # The report can have cost money, so it is kept. The history takes it in the next time someone opens it.
+        log.exception("Scan %s could not be added to the history", scan_id)
+        with database.connect() as db:
+            _write_report(db, scan_id, report, text)
+
+
+def _write_report(db: sqlite3.Connection, scan_id: str, report: ProjectReport, text: str) -> None:
+    db.execute(
+        "UPDATE scans SET status = 'completed', error = NULL, updated_at = ?, "
+        "repo_name = ?, report = ?, ai_unfinished = ?, history_status = NULL WHERE id = ?",
+        (_now(), report.repo_name, text, _needs_ai_retry(report), scan_id),
+    )
+
+
+def store(report: ProjectReport, request: AnalyzeRequest, project_id: str) -> str | None:
+    """Save a finished report, such as one made on the command line. None when the project has it already."""
+    scan_id, now = str(uuid.uuid4()), _now()
     with database.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # Raises HistoryError before anything is saved.
+        if not history.record(db, project_id, scan_id, report, request.label):
+            return None
         db.execute(
-            "UPDATE scans SET status = 'completed', error = NULL, updated_at = ?, "
-            "repo_name = ?, report = ?, ai_unfinished = ? WHERE id = ?",
-            (_now(), report.repo_name, report.model_dump_json(), _needs_ai_retry(report), scan_id),
+            "INSERT INTO scans (id, created_at, updated_at, status, request, project_id) VALUES (?, ?, ?, 'completed', ?, ?)",
+            (scan_id, history.time_of(report), now, request.model_dump_json(exclude=_SECRETS), project_id),
         )
+        _write_report(db, scan_id, report, report.model_dump_json())
+        db.execute("UPDATE scans SET history_status = 'recorded' WHERE id = ?", (scan_id,))
+    return scan_id
 
 
 def _needs_ai_retry(report: ProjectReport) -> bool:
@@ -69,18 +105,10 @@ def _needs_ai_retry(report: ProjectReport) -> bool:
     return bool(ai and (ai.files_failed or ai.architecture_status == "failed"))
 
 
-def _source(request: AnalyzeRequest) -> str:
-    return request.source.strip()
-
-
-def _reports_of(source: str) -> list[str]:
-    """Recent reports on the same code, newest first."""
+def _project_of(scan_id: str) -> str:
     with database.connect() as db:
-        rows = db.execute(
-            "SELECT report FROM scans WHERE report IS NOT NULL AND trim(json_extract(request, '$.source')) = ? "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 20", (source,),
-        ).fetchall()
-    return [row["report"] for row in rows]
+        row = db.execute("SELECT project_id FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    return row["project_id"]
 
 
 def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
@@ -94,9 +122,11 @@ def _run(scan_id: str, request: AnalyzeRequest, job: _Job) -> None:
                 raise ScanCancelled
             job.message = "Waiting for another scan to finish..."
         _set_status(scan_id, "running")
+        project_id = _project_of(scan_id)
+        history.catch_up(project_id)
         report = run_analysis(
             request, cancel_event=job.cancel, on_progress=on_progress,
-            earlier_files=paths_from(_reports_of(_source(request))),
+            earlier_files=history.files_to_follow(project_id), project=projects.keys(project_id),
         )
         _save_report(scan_id, report)
     except ScanCancelled:
@@ -133,10 +163,11 @@ def _launch(scan_id: str, request: AnalyzeRequest) -> None:
 def start(request: AnalyzeRequest) -> str:
     scan_id = str(uuid.uuid4())
     now = _now()
+    project_id = projects.for_source(request.source)
     with database.connect() as db:
         db.execute(
-            "INSERT INTO scans (id, created_at, updated_at, status, request) VALUES (?, ?, ?, 'queued', ?)",
-            (scan_id, now, now, request.model_dump_json(exclude=_SECRETS)),
+            "INSERT INTO scans (id, created_at, updated_at, status, request, project_id) VALUES (?, ?, ?, 'queued', ?, ?)",
+            (scan_id, now, now, request.model_dump_json(exclude=_SECRETS), project_id),
         )
     _launch(scan_id, request)
     return scan_id
@@ -163,15 +194,33 @@ def cancel(scan_id: str) -> None:
 
 
 def delete(scan_id: str) -> None:
+    """Delete a scan and its report. What the history of the project says about it stays."""
+    if (scan := get(scan_id)) and scan.has_report:
+        history.catch_up(scan.project_id)
     with _jobs_lock:
         if scan_id in _jobs:
             raise ScanBusy
         with database.connect() as db:
             db.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
             db.execute("DELETE FROM plans WHERE scan_id = ?", (scan_id,))
-            db.execute("DELETE FROM load_tests WHERE status != 'running' AND source NOT IN "
-                       "(SELECT trim(json_extract(request, '$.source')) FROM scans)")
+            db.execute(_DELETE_LOAD_TESTS)
     log.info("Scan %s deleted", scan_id)
+
+
+def delete_project(project_id: str) -> None:
+    """Delete a project with its scans, reports and history. False-positive marks stay."""
+    with _jobs_lock, database.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        ids = [row["id"] for row in db.execute("SELECT id FROM scans WHERE project_id = ?", (project_id,))]
+        if any(scan_id in _jobs for scan_id in ids):
+            raise ScanBusy
+        db.execute("DELETE FROM plans WHERE scan_id IN (SELECT id FROM scans WHERE project_id = ?)", (project_id,))
+        db.execute("DELETE FROM finding_events WHERE finding_id IN (SELECT id FROM findings WHERE project_id = ?)", (project_id,))
+        for table in ("scans", "findings", "history_scans", "project_keys"):
+            db.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
+        db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        db.execute(_DELETE_LOAD_TESTS)
+    log.info("Project %s deleted with %s scans", project_id, len(ids))
 
 
 def _summary(row) -> ScanSummary:
@@ -180,7 +229,8 @@ def _summary(row) -> ScanSummary:
         job = _jobs.get(row["id"])
     return ScanSummary(
         id=row["id"], created_at=row["created_at"], updated_at=row["updated_at"], status=row["status"],
-        source=request.source, source_type="github" if is_remote(request.source) else "local",
+        source=request.source, project_id=row["project_id"], label=request.label,
+        source_type="imported" if request.source.startswith(projects.IMPORTED) else "github" if is_remote(request.source) else "local",
         repo_name=row["repo_name"], analysis_mode=scan_mode(request),
         llm_provider=request.llm_provider or settings.llm_provider, error=row["error"],
         has_report=bool(row["has_report"]), ai_unfinished=bool(row["ai_unfinished"]),
@@ -190,7 +240,7 @@ def _summary(row) -> ScanSummary:
 
 
 _SUMMARY_QUERY = """
-    SELECT id, created_at, updated_at, status, request, repo_name, error, ai_unfinished,
+    SELECT id, created_at, updated_at, status, request, repo_name, error, ai_unfinished, project_id,
            report IS NOT NULL AS has_report
     FROM scans
 """
@@ -216,13 +266,13 @@ def get_report(scan_id: str) -> str | None:
 
 
 def previous_id(scan_id: str) -> str | None:
-    """The scan of the same code before this one that has a report."""
+    """The scan of the same project before this one that has a report."""
     with database.connect() as db:
         row = db.execute(
             "SELECT earlier.id FROM scans AS earlier JOIN scans AS this ON this.id = ? "
             "WHERE earlier.report IS NOT NULL AND earlier.id != this.id "
             "AND (earlier.created_at, earlier.rowid) < (this.created_at, this.rowid) "
-            "AND trim(json_extract(earlier.request, '$.source')) = trim(json_extract(this.request, '$.source')) "
+            "AND earlier.project_id = this.project_id "
             "ORDER BY earlier.created_at DESC, earlier.rowid DESC LIMIT 1", (scan_id,),
         ).fetchone()
     return row["id"] if row else None

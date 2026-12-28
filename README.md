@@ -43,6 +43,7 @@ Clarix is built for the *right before I push* moment:
 | 🛡️ **159 built-in rules** | Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, CIS v8 — no API key required. |
 | 🔎 **Open-source scanners** | Bandit, njsscan, Gitleaks, OSV-Scanner, Checkov, Ruff and Oxlint, merged into one report without duplicates and mapped to each framework. |
 | 🔁 **Fix loop** | Turn a report into a short fix plan, rescan, see what was really fixed, and download a report for your auditor. |
+| 🕰️ **History** | Every finding of a project over all its scans: when it was found, fixed or came back, and what was decided, with a lifetime report. |
 | ⚡ **Performance** | Finds code that gets slow with many users or items, and load tests your running app. |
 | 🗺️ **Architecture** | A map of how your folders depend on each other, with import circles, oversized files and complex functions. |
 | 🤖 **LLM deep review** *(optional)* | AI-powered context analysis via Anthropic Claude or OpenAI GPT-4o. |
@@ -122,6 +123,19 @@ Scans run in the background and are listed under the form, so you can close the 
 
 A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat. The audit report is evidence of what a scan found. It does not certify compliance.
 
+### History and the lifetime report
+
+Scans of the same product form a **project**. After each scan, Clarix matches the findings with everything that the project ever had, not only with the scan before. So a finding that a scan could not check stays open, and one that comes back is **reopened** with its first date. Open **History** in a report or on the start page.
+
+- **What belongs together.** Scans of one address, one folder, or a checkout whose `origin` is that address. A folder inside a checkout is a project of its own. When two histories that already exist turn out to be the same repository, Clarix asks before it joins them. You can also rename, join or delete projects under **Project settings**.
+- **Decisions.** Press **Decide** to record a false positive, an accepted risk, that a finding does not apply, or a note, with your name and the reason. An accepted risk needs an owner and an end date, and counts as open again after that date. A decision holds until the code on that line changes. You can confirm a fix yourself only when the last scan could not check it.
+- **False positives** recorded here are also left out of later scans. The other decisions are not: a scan report shows what the scan found, and the history shows what became of it. A possible secret stays in scan reports too, because Clarix keeps no fingerprint of it.
+- **Lifetime report.** For all time, or between two dates or scan labels, as HTML, Word, CSV or JSON: open findings at each scan, each fix with its dates, commits and proof, median days to fix, findings that came back, decisions, and what each scan covered. It marks scans that checked less than others. The date of a fix is the date of the scan that showed it.
+- **AI findings** that the AI does not repeat stay open as "not confirmed", because the AI words things differently each time. Settle them by hand, or in one go with a CSV file.
+- **Deleting a scan** deletes its report. The history keeps what it found, without code. Deleting the project deletes all of it, but keeps the false-positive marks.
+
+The first start after an update copies the database to `clarix-before-v2-….db` in `DATA_DIR` and then upgrades it. The scans that are stored already become the start of the history. The copy holds your old reports, so delete it when you no longer need it.
+
 ### False positives
 
 Open a finding, press **Mark as false positive** and say why. The mark covers that line of this project until its text changes, or, if you choose so, everything that rule reports in that file. Later scans leave it out. A possible secret can only be marked for the whole file, because Clarix keeps no fingerprint of it. Reports still list it with your reason. **Changes and audit** shows all marks and can remove them.
@@ -169,9 +183,16 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `GET /api/scans/{id}/comparison` | Changes since the scan before, or since `?baseline={id}` |
 | `GET /api/scans/{id}/audit-report` | HTML report; takes `baseline` and `framework` |
 | `GET, POST /api/scans/{id}/false-positives` | Marks for this code; send `file`, `rule_id`, `description` and `reason` to add one, with `line_hash` for one of several lines or `scope: "file"` for the whole file |
+| `GET /api/projects` | Projects, with their open findings |
+| `PATCH, DELETE /api/projects/{id}` | Rename (send `name`), or delete with all scans and history |
+| `POST /api/projects/{id}/join` | Move the project `other_id` into this one. This cannot be undone |
+| `GET /api/projects/{id}/history` | What became of every finding; `start` and `end` take a date or a label |
+| `GET /api/projects/{id}/report` | Lifetime report; `format` is `html`, `docx`, `csv` or `json`, and `start` and `end` as above |
+| `POST /api/projects/{id}/findings/{finding}/decisions` | Send `decision`, `reason`, `person`, and `owner` and `until` for an accepted risk |
+| `PUT /api/projects/{id}/scans/{n}/label` | Name a scan; send `label` |
 | `GET, POST /api/scans/{id}/load-tests` | Load tests; send `urls` and optionally `users`, `seconds`, `max_p95_ms`, `max_error_percent`, `headers` |
 | `POST /api/scans/{id}/cancel` | Stop |
-| `DELETE /api/scans/{id}` | Delete the scan and its report |
+| `DELETE /api/scans/{id}` | Delete the scan and its report. The history stays |
 
 ---
 
@@ -192,6 +213,14 @@ clarix scan ./src --format json -o after.json --baseline before.json
 clarix compare before.json after.json                   # exit code 1 when something is new
 clarix audit after.json --baseline before.json --framework hipaa -o audit.html
 
+# Keep a history: store each scan, then see what became of every finding
+clarix scan ./src --save --label v2.4
+clarix history                                          # all projects
+clarix history src
+clarix report src --lifetime --from v2.3 --to v2.4 --format html -o lifetime.html
+clarix import before.json --project src                 # add a report that was saved earlier
+clarix decisions import decisions.csv --project src     # shows what it would record; --apply records it
+
 # Load test your running app; exit code 1 when it is slower than the limits
 clarix load http://localhost:3000/ --users 1,10,50 --max-p95 500 --format json -o load.json
 clarix audit after.json --load-test load.json -o audit.html
@@ -205,9 +234,15 @@ clarix rules --scanner owasp
 
 | | |
 |---|---|
-| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `load`, `scanners`, `rules`, `version` |
+| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `import`, `history`, `decisions`, `report`, `load`, `scanners`, `rules`, `version` |
 | **Output formats** | `text`, `json`, `sarif` |
 | **Exit codes** | `0` clean · `1` findings at/above threshold · `2` usage error · `3` scan error |
+
+`--save` stores the scan in `DATA_DIR`, where the web app shows it too. Clarix in Docker has its own `DATA_DIR`, so scans saved outside it do not show up there.
+
+A decisions file has the columns `file`, `line`, `rule`, `description`, `decision`, `reason`, `decided_by`, `date`, `owner` and `until`. A decision is `false_positive`, `accepted_risk`, `not_applicable`, `fixed`, `reopened` or `note`. Each row needs a rule or a description, and has to match exactly one finding. The others are listed and not used. The easiest start is `clarix report PROJECT --format csv`, which has the same columns: fill in the rows you decided about.
+
+Word files need one more package: `pip install -e '.[docx]'`. The Docker image has it.
 
 ---
 

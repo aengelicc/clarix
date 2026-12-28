@@ -260,6 +260,7 @@ class AnalyzeRequest(BaseModel):
     # generic prompt. Valid ids are case-insensitive and live in
     # app/services/framework_prompts.py.
     frameworks: list[str] | None = None
+    label: str | None = Field(None, max_length=100)  # such as a release number, for the history of the project
 
 
 class ResumeRequest(BaseModel):
@@ -287,7 +288,9 @@ class ScanSummary(BaseModel):
     # "interrupted" means that the server stopped while the scan was running.
     status: Literal["queued", "running", "completed", "failed", "cancelled", "interrupted"]
     source: str
-    source_type: str
+    source_type: str  # "github", "local" or "imported"
+    project_id: str
+    label: str | None = None
     repo_name: str | None = None
     analysis_mode: str
     llm_provider: str
