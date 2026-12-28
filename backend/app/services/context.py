@@ -107,10 +107,10 @@ def extract_python_imports(content: str) -> list[str]:
                 # `from . import foo` — node.module is None, names are relative
                 # We keep the names; resolver handles them.
                 for alias in node.names:
-                    imports.append(f".{alias.name}")
+                    imports.append(f"{'.' * node.level}{alias.name}")
             else:
                 top = node.module.split(".")[0]
-                if top in _PYTHON_SKIP_MODULES:
+                if not node.level and top in _PYTHON_SKIP_MODULES:
                     continue
                 if node.level and node.level > 0:
                     prefix = "." * node.level
@@ -231,14 +231,15 @@ def _resolve_js_import(repo_path: Path, importing_file: Path, spec: str) -> Path
             rel = rel[2:]
 
     candidate = base / rel
-    # Try common extensions in order
-    for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
-        with_ext = candidate.with_suffix(ext)
-        if with_ext.is_file():
-            return with_ext
-    # Maybe spec ends in .js/.ts already
     if candidate.is_file():
         return candidate
+    # Added to the whole name, because "./user.service" means user.service.ts and not user.ts.
+    names = [f"{candidate.name}{ext}" for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")]
+    if candidate.suffix in (".js", ".jsx", ".mjs", ".cjs"):
+        names += [f"{candidate.stem}{ext}" for ext in (".ts", ".tsx")]  # TypeScript imports by the built name
+    for name in names if rel not in ("", ".", "..") else ():
+        if (candidate.parent / name).is_file():
+            return candidate.parent / name
     # Maybe it's a directory with an index file
     for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
         idx = candidate / f"index{ext}"

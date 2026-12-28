@@ -5,7 +5,7 @@
 # Clarix
 
 ### Pre-deployment security analysis for your codebase.
-**Proven open-source scanners + 146 built-in rules + optional LLM deep review — web UI, CLI, Docker, pre-commit.**
+**Proven open-source scanners + 159 built-in rules + optional LLM deep review — web UI, CLI, Docker, pre-commit.**
 
 <br/>
 
@@ -29,7 +29,7 @@ Most security scanners fall into one of three traps: **too slow** (full SAST sui
 
 Clarix is built for the *right before I push* moment:
 
-- **146 built-in rules** out of the box — Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10 (2021), CIS Critical Security Controls v8.
+- **159 built-in rules** out of the box — Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10 (2021), CIS Critical Security Controls v8.
 - **Static-first** — the regex engine needs no API key. Add LLM review only when you want richer findings.
 - **Runs everywhere** — web UI, CLI, Docker, or pre-commit hook. Same rules, same reports.
 - **SARIF-native** — drop results straight into GitHub Code Scanning.
@@ -40,7 +40,7 @@ Clarix is built for the *right before I push* moment:
 
 | | |
 |---|---|
-| 🛡️ **146 built-in rules** | Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, CIS v8 — no API key required. |
+| 🛡️ **159 built-in rules** | Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, CIS v8 — no API key required. |
 | 🔎 **Open-source scanners** | Bandit, njsscan, Gitleaks, OSV-Scanner, Checkov, Ruff and Oxlint, merged into one report without duplicates and mapped to each framework. |
 | 🔁 **Fix loop** | Turn a report into a short fix plan, rescan, see what was really fixed, and download a report for your auditor. |
 | ⚡ **Performance** | Finds code that gets slow with many users or items, and load tests your running app. |
@@ -124,7 +124,7 @@ A finding only counts as **fixed** when the later scan really looked for it agai
 
 ### False positives
 
-Open a finding, press **Mark as false positive** and say why. The mark covers what that rule reports in that file of this project, so later scans leave it out. Reports still list it with your reason. **Changes and audit** shows all marks and can remove them.
+Open a finding, press **Mark as false positive** and say why. The mark covers that line of this project until its text changes, or, if you choose so, everything that rule reports in that file. Later scans leave it out. A possible secret can only be marked for the whole file, because Clarix keeps no fingerprint of it. Reports still list it with your reason. **Changes and audit** shows all marks and can remove them.
 
 ### Performance and architecture
 
@@ -168,7 +168,7 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan |
 | `GET /api/scans/{id}/comparison` | Changes since the scan before, or since `?baseline={id}` |
 | `GET /api/scans/{id}/audit-report` | HTML report; takes `baseline` and `framework` |
-| `GET, POST /api/scans/{id}/false-positives` | Marks for this code; send `file`, `rule_id`, `description` and `reason` to add one |
+| `GET, POST /api/scans/{id}/false-positives` | Marks for this code; send `file`, `rule_id`, `description` and `reason` to add one, with `line_hash` for one of several lines or `scope: "file"` for the whole file |
 | `GET, POST /api/scans/{id}/load-tests` | Load tests; send `urls` and optionally `users`, `seconds`, `max_p95_ms`, `max_error_percent`, `headers` |
 | `POST /api/scans/{id}/cancel` | Stop |
 | `DELETE /api/scans/{id}` | Delete the scan and its report |
@@ -304,7 +304,16 @@ Every report has a **coverage** section that lists files that were not scanned, 
 | `incomplete` | Nothing found, but some rules or files were not checked |
 | `not_checked` | No enabled rule or scanner that ran maps to this control |
 
-None of these means "compliant". Dependency folders, hidden files and files in `.gitignore` are left out by default and listed in the report.
+None of these means "compliant". Dependency folders, hidden files and files in `.gitignore` are left out by default, and the report lists the folders and counts the files.
+
+In a git checkout, what git tracks is part of the project:
+
+- A tracked file is scanned even when `.gitignore` names it, and so is a tracked program in a hidden folder such as `.github/scripts`.
+- Folders named `build`, `dist`, `env`, `target`, `vendor` or `coverage` are skipped. When one holds tracked source code, the report names it, and no control shows `no_findings`. The same goes for source files of a type that Clarix does not read, such as `.lua`.
+
+### Severity
+
+When an external scanner reports a problem, its severity counts. A built-in rule only matches text, so on its own it gives at most high. Secrets with a known format, such as an AWS key, stay critical. Severities that you set yourself for a rule are kept, but a scanner that reports the same problem still decides.
 
 ### Risk score
 
@@ -335,7 +344,7 @@ Clarix runs each one as a separate program and uses whichever it finds on `PATH`
 
 - When several tools report the same problem on the same line, the report shows it once and names the others.
 - Scanner settings and "ignore this line" comments in the scanned code are not honored, so a repository cannot hide its own findings. Mark false positives in Clarix, or use `--exclude`.
-- Files in `.gitignore`, links and dependency folders are not scanned. Git history is not scanned for secrets.
+- Links, dependency folders, and files in `.gitignore` that git does not track are not scanned. Git history is not scanned for secrets.
 - Code stays on your machine. OSV-Scanner sends package names and versions to api.osv.dev unless `OSV_OFFLINE=true`.
 - Run fewer of them with `clarix scan --scanners bandit,gitleaks`, or none with `--scanners none`, for example in a pre-commit hook.
 
@@ -343,7 +352,7 @@ Clarix runs each one as a separate program and uses whichever it finds on `PATH`
 
 ## 🛡️ Rules
 
-Clarix ships with **146 built-in rules** spanning Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10 (2021), and CIS Critical Security Controls v8.
+Clarix ships with **159 built-in rules** spanning Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10 (2021), and CIS Critical Security Controls v8.
 
 Open **Manage security rules** from the home screen to:
 

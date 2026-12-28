@@ -22,8 +22,14 @@ _A01 = "A01:2021 — Broken Access Control"
 _A02 = "A02:2021 — Cryptographic Failures"
 _A03 = "A03:2021 — Injection"
 _A05 = "A05:2021 — Security Misconfiguration"
+_A09 = "A09:2021 — Security Logging and Monitoring Failures"
 _A07 = "A07:2021 — Identification and Authentication Failures"
 _CIS_DESIGN = "CIS v8 16.10 (IG2)"
+
+
+# Change this with the way severities are decided, so that a comparison can say so.
+#   2  an external scanner decides; a pattern alone is at most high, except for known secret formats
+SEVERITY_POLICY = 2
 
 
 @dataclass(frozen=True)
@@ -43,8 +49,12 @@ WEAKNESSES: dict[str, Weakness] = {
              "Removing it from the code is not enough, because it stays in the git history.",
         (_HIPAA_RISK, "PCI-DSS Req 8.6.2 — Authentication Management", _GDPR, _SOC2_ACCESS, _A07, "CIS v8 16.12 (IG3)"),
         rules=(*(f"sec-secret-{n:03d}" for n in range(9)), *(f"sec-x-{n:03d}" for n in range(8)),
-               "hipaa-006", "hipaa-007", "pci-005", "soc2-008", "cis-006", "cis-024"),
+               "hipaa-006", "hipaa-007", "pci-005", "soc2-008", "cis-006", "cis-024", "sec-ps-001"),
         also_cwes=(259, 321),
+    ),
+    "secret-in-log": Weakness(
+        532, "Do not print or log this value. Replace it if it has already been written to a log.",
+        (_HIPAA_RISK, _GDPR, _SOC2_ACCESS, _A09), rules=("sec-log-000", "sec-ps-006"),
     ),
     "default-credential": Weakness(
         1392, "Remove the default credential and require a unique one.", (),
@@ -71,7 +81,7 @@ WEAKNESSES: dict[str, Weakness] = {
         95, "Do not run input as code. Use a parser or an explicit list of allowed operations.",
         (_HIPAA_INTEGRITY, _PCI_CODE, _GDPR, _SOC2_EXTERNAL, _A03, _CIS_DESIGN),
         rules=("sec-danger-000", "sec-danger-001", "sec-danger-006", "sec-danger-009", "sec-danger-010",
-               "sec-danger-014", "sec-danger-020"),
+               "sec-danger-014", "sec-danger-020", "sec-ps-000", "sec-ps-003"),
         also_cwes=(94, 96), merge_as="untrusted-code",
     ),
     "deserialization": Weakness(
@@ -84,7 +94,8 @@ WEAKNESSES: dict[str, Weakness] = {
     "xss": Weakness(
         79, "Escape the value for the place it is written to, or use a template engine that escapes by default.",
         (_HIPAA_INTEGRITY, _PCI_CODE, _GDPR, _SOC2_EXTERNAL, _A03, _CIS_DESIGN),
-        rules=("sec-danger-011", "sec-danger-012", "sec-danger-015", "owasp-013", "cis-021"),
+        rules=("sec-danger-011", "sec-danger-012", "sec-danger-015", "owasp-013", "cis-021",
+               *(f"sec-tmpl-{n:03d}" for n in range(5))),
         also_cwes=(80, 116),
     ),
     "xxe": Weakness(
@@ -114,7 +125,7 @@ WEAKNESSES: dict[str, Weakness] = {
         295, "Leave certificate checks on. Add the private certificate authority if one is used.",
         (_HIPAA_TRANSMISSION, "PCI-DSS Req 4.2 — Transmission Security", _GDPR, _SOC2_TRANSMISSION, _A07,
          "CIS v8 3.10 (IG2)"),
-        rules=("sec-danger-008", "hipaa-001", "owasp-007", "cis-004"), also_cwes=(297,),
+        rules=("sec-danger-008", "hipaa-001", "owasp-007", "cis-004", "sec-ps-004"), also_cwes=(297,),
     ),
     "cleartext": Weakness(
         319, "Use an encrypted connection.",
@@ -154,7 +165,7 @@ WEAKNESSES: dict[str, Weakness] = {
         rules=("soc2-003", "owasp-000", "cis-010"),
     ),
     "swallowed-exception": Weakness(
-        390, "Handle the error, or at least log it.", ("A09:2021 — Security Logging and Monitoring Failures",),
+        390, "Handle the error, or at least log it.", (_A09,),
         rules=("soc2-004", "owasp-023", "cis-012"), also_cwes=(703,),
     ),
     "missing-audit-log": Weakness(
@@ -209,6 +220,7 @@ WEAKNESSES: dict[str, Weakness] = {
 
 TITLES = {
     "secret": "Secrets in the code",
+    "secret-in-log": "Secrets written to logs or output",
     "default-credential": "Default credentials",
     "sql-injection": "SQL injection",
     "nosql-injection": "NoSQL injection",
@@ -291,10 +303,12 @@ def _merge(group: list[Issue]) -> Issue:
     if len(group) == 1:
         return group[0]
     # An external scanner reads the code's structure, so its description is
-    # preferred. The severity is the highest that any of them gave.
+    # preferred, and so is its severity. For a secret the highest counts, because
+    # a rule that knows the format is surer than a scanner that goes by randomness.
     best = max(group, key=lambda i: (not i.source.endswith("_scanner"), SEVERITY_ORDER.index(i.severity.value)))
+    judges = [i for i in group if not i.source.endswith("_scanner")] if best.weakness != "secret" else []
     return best.model_copy(update={
-        "severity": max((i.severity for i in group), key=lambda s: SEVERITY_ORDER.index(s.value)),
+        "severity": max((i.severity for i in judges or group), key=lambda s: SEVERITY_ORDER.index(s.value)),
         "compliance_refs": _unique(ref for i in [best, *group] for ref in i.compliance_refs),
         "also_found_by": _unique(i.rule_id for i in group if i.rule_id != best.rule_id),
     })

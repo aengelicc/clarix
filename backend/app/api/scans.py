@@ -218,12 +218,20 @@ def list_false_positives(scan_id: str):
 def mark_false_positive(scan_id: str, body: FindingMark):
     """Leave a finding out of later scans of this code. They still list it, with the reason."""
     source = _source(scan_id)
-    if not any((i.file, i.rule_id, i.description) == (body.file, body.rule_id, body.description)
-               for i in findings(_report(scan_id))):
+    matches = [i for i in findings(_report(scan_id))
+               if (i.file, i.rule_id, i.description) == (body.file, body.rule_id, body.description)
+               and body.line_hash in (None, i.line_hash)]
+    if not matches:
         raise HTTPException(status_code=404, detail="This finding is not in the report.")
+    issue = matches[0]
+    by_line = bool(body.rule_id) and body.scope != "file" and bool(body.scope or issue.line_hash)
+    if by_line and not issue.line_hash:
+        raise HTTPException(status_code=400, detail="This finding has no line to recognise, so mark the whole file.")
+    if by_line and len({i.line_hash for i in matches}) > 1:
+        raise HTTPException(status_code=400, detail="Several lines have this finding. Send the line_hash of one of them.")
     return FPMark(**fp_store.add_mark(
         body.file, reason=body.reason, rule_id=body.rule_id, project=project_key(source),
-        description=body.description,
+        description=body.description, line_hash=issue.line_hash if by_line else None, line=issue.line if by_line else None,
         description_hash=None if body.rule_id else fp_store.hash_description(body.description),
     ))
 

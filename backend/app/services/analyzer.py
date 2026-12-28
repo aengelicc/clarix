@@ -24,15 +24,15 @@ from app.core.models import (
     UncheckedFile,
 )
 from app.services import ai_review
-from app.services.coverage import apply_coverage_to_checklists, fingerprint, finish_coverage
+from app.services.coverage import apply_coverage_to_checklists, fingerprint, finish_coverage, rules_version
 from app.services.external_scanners import Scanner, run_scanners
-from app.services.file_utils import Discovery, count_lines, estimate_tokens, read_file_content
+from app.services.file_utils import CODE_EXTENSIONS, Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.fp_store import find_mark, hash_description
 from app.services.frameworks import CONTROLS, build_checklist
 from app.services.llm import SYNTHESIS_FILE_LIMIT, AIReplyError, LLMClient, ReplyCutOff
 from app.services.scanner_common import scan_rules, track_file_scan
 from app.services.security import check_dependencies
-from app.services.weaknesses import merge_duplicates
+from app.services.weaknesses import SEVERITY_POLICY, merge_duplicates
 
 # Leave ~15k for system prompt and 16k for output; rest is code content
 _BUNDLE_TOKEN_BUDGET = 150_000
@@ -140,13 +140,11 @@ class CodeAnalyzer:
         if self.cancel_event and self.cancel_event.is_set():
             raise ScanCancelled
 
-    def _merge_and_filter(self, found: list[Issue], coverage: ScanCoverage) -> list[Issue]:
-        return self._filter_false_positives(merge_duplicates(found), coverage)
-
     def _filter_false_positives(self, issues: list[Issue], coverage: ScanCoverage) -> list[Issue]:
         """Drop issues that match an FP mark in the store.
 
-        Static-scanner issues (rule_id set) match on (file_path, rule_id).
+        Static-scanner issues (rule_id set) match on (file_path, rule_id) and,
+        when the mark is for one line, on that line's text.
         LLM-detected issues (rule_id None) match on (file_path,
         description_hash). The store is consulted once per call.
         """
@@ -155,10 +153,10 @@ class CodeAnalyzer:
         kept: list[Issue] = []
         for issue in issues:
             if issue.rule_id is not None:
-                marks = [find_mark(issue.file, rule_id=r, project=self.project) for r in [issue.rule_id, *issue.also_found_by]]
+                mark = find_mark(issue.file, rule_id=issue.rule_id, project=self.project, line_hash=issue.line_hash,
+                                 merged_rules=issue.also_found_by)
             else:
-                marks = [find_mark(issue.file, description_hash=hash_description(issue.description), project=self.project)]
-            mark = next((m for m in marks if m), None)
+                mark = find_mark(issue.file, description_hash=hash_description(issue.description), project=self.project)
             if not mark:
                 kept.append(issue)
                 continue
@@ -209,7 +207,8 @@ class CodeAnalyzer:
             repo_path_obj, files, language_stats, all_issues, coverage, on_progress, total, external
         )
         # What is left is in files that the static rules do not read, such as lock files.
-        repo_issues = self._merge_and_filter([i for found in external.values() for i in found], coverage)
+        repo_issues = self._filter_false_positives(
+            merge_duplicates(i for found in external.values() for i in found), coverage)
         all_issues.extend(repo_issues)
         scanned = given_to_scanners | {Path(fa.file_path).as_posix() for fa in file_analyses if fa.analyzed}
         for path in earlier_files:
@@ -302,6 +301,9 @@ class CodeAnalyzer:
                 "analysis_mode": mode,
                 "ai_prompt": ai_review.PROMPT_VERSION if mode == "per_file" else None,
                 "frameworks": self.frameworks,
+                "rules_version": rules_version(),
+                "severity_policy": SEVERITY_POLICY,
+                "file_types": sorted(CODE_EXTENSIONS),
                 # Identifies the exact code that was scanned, also without a commit.
                 "source_sha256": hashlib.sha256("".join(
                     f"{fa.sha256}  {Path(fa.file_path).as_posix()}\n" for fa in file_analyses
@@ -342,7 +344,7 @@ class CodeAnalyzer:
                 coverage.files_partly_scanned.append(UncheckedFile(
                     path=path, reason=f"{n} rule{'s' if n != 1 else ''} timed out",
                 ))
-            issues = self._merge_and_filter(found + external.pop(rel_path.as_posix(), []), coverage)
+            issues = merge_duplicates(found + external.pop(rel_path.as_posix(), []))
             lines = content.splitlines()
             secrets = {i.line for i in issues if i.weakness == "secret"}
             for issue in issues:
@@ -355,6 +357,7 @@ class CodeAnalyzer:
                 text = " ".join(lines[issue.line - 1].split())
                 issue.line_hash = fingerprint(text)
                 issue.code_snippet = issue.code_snippet or text[:300] or None
+            issues = self._filter_false_positives(issues, coverage)
             all_issues.extend(issues)
             file_analyses.append(FileAnalysis(
                 file_path=path, language=language, size_bytes=size,

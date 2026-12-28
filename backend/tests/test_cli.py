@@ -6,12 +6,14 @@ import pytest
 
 from clarix_cli import cli
 
+KEY = 'KEY = "AKIATESTTESTTEST1234"\n'
+
 
 @pytest.fixture
 def vuln_repo(tmp_path) -> Path:
-    """A tiny repo with one vulnerable file (pickle.loads)."""
+    """A tiny repo with one vulnerable file: pickle.loads, and a key, which is critical."""
     p = tmp_path / "vuln.py"
-    p.write_text("import pickle\ndata = pickle.loads(request.body)\n", encoding="utf-8")
+    p.write_text("import pickle\ndata = pickle.loads(request.body)\n" + KEY, encoding="utf-8")
     return tmp_path
 
 
@@ -26,12 +28,12 @@ def test_scan_text_exits_nonzero_when_findings_above_threshold(vuln_repo, capsys
     code = cli.main(["scan", str(vuln_repo), "--format", "text", "--severity-threshold", "high"])
     out = capsys.readouterr().out
     assert code == cli.EXIT_FINDINGS
-    assert "CRITICAL" in out  # pickle.loads is critical
+    assert "CRITICAL" in out  # the key
     assert "vuln.py" in out
 
 
 def test_scan_text_exits_zero_when_threshold_above_findings(vuln_repo, capsys):
-    """`--severity-threshold critical` matches pickle; `--fail-on high` (separate flag) won't, so exit 0."""
+    """`--severity-threshold critical` matches the key; `--fail-on high` (separate flag) won't, so exit 0."""
     code = cli.main([
         "scan", str(vuln_repo), "--format", "text",
         "--severity-threshold", "critical",
@@ -45,13 +47,13 @@ def test_scan_text_exits_zero_when_threshold_above_findings(vuln_repo, capsys):
         "--severity-threshold", "info",  # show everything
         "--fail-on", "low",  # only fail at low+
     ])
-    # pickle is critical > low, so this still fails. The cleaner way is:
+    # The key is critical > low, so this still fails. The cleaner way is:
     code3 = cli.main([
         "scan", str(vuln_repo), "--format", "text",
         "--severity-threshold", "info",
         "--fail-on", "critical",  # only fail on critical
     ])
-    assert code3 == cli.EXIT_FINDINGS  # pickle is critical, so fails
+    assert code3 == cli.EXIT_FINDINGS  # the key is critical, so fails
 
 
 def test_scan_clean_repo_exits_zero(tmp_path, capsys):
@@ -70,7 +72,7 @@ def test_scan_json_emits_valid_project_report_shape(vuln_repo, capsys):
     assert "security_findings" in parsed
     assert "file_analyses" in parsed
     assert "project_level_issues" in parsed
-    # pickle.loads is critical; with threshold=info it should be present
+    # With threshold=info, pickle.loads should be present
     assert any("pickle" in (i.get("description") or "").lower() or "deserialization" in (i.get("description") or "").lower()
                for i in parsed["security_findings"])
 
@@ -91,10 +93,8 @@ def test_scan_sarif_emits_valid_sarif(vuln_repo, tmp_path, capsys):
 
 def test_scan_severity_threshold_filters_output(tmp_path, capsys):
     """Issues below the threshold should not appear in the text output."""
-    # A file with two findings: critical (pickle) and low (TODO comment? actually no static low rules for that)
-    # Use sqlite conn string which is medium under PCI for example.
     (tmp_path / "a.py").write_text(
-        "import pickle\nx = pickle.loads(b)\n", encoding="utf-8"
+        "import pickle\nx = pickle.loads(b)\n" + KEY, encoding="utf-8"
     )
     # Run with severity-threshold critical — only critical findings.
     cli.main(["scan", str(tmp_path), "--format", "text", "--severity-threshold", "critical"])
@@ -148,7 +148,7 @@ def test_main_with_no_command_exits_usage(capsys):
 
 def test_fail_on_separate_from_threshold(tmp_path, capsys):
     """--severity-threshold filters output; --fail-on controls exit code independently."""
-    (tmp_path / "a.py").write_text("import pickle\nx = pickle.loads(b)\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text("import pickle\nx = pickle.loads(b)\n" + KEY, encoding="utf-8")
     # Show everything (info+), but only fail at critical. Critical exists → fail.
     code = cli.main([
         "scan", str(tmp_path), "--format", "text",

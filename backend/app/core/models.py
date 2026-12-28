@@ -133,6 +133,7 @@ class ScanCoverage(BaseModel):
     files_not_scanned: list[UncheckedFile] = Field(default_factory=list)
     files_partly_scanned: list[UncheckedFile] = Field(default_factory=list)
     files_unread: list[UncheckedFile] = Field(default_factory=list)  # by a scanner, mostly for syntax errors
+    source_left_out: list[UncheckedFile] = Field(default_factory=list)  # folders and file types, not single files
     excluded_directories: list[str] = Field(default_factory=list)
     hidden_files: int = 0
     gitignored_files: int = 0

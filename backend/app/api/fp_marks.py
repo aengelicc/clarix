@@ -27,6 +27,7 @@ def add_fp_mark(body: FPMarkCreate):
             reason=body.reason,
             rule_id=body.rule_id,
             description_hash=body.description_hash,
+            line_hash=body.line_hash,
             marked_by=body.marked_by,
             project=project_key(body.project) if body.project else None,
         )

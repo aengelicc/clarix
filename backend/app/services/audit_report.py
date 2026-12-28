@@ -133,7 +133,7 @@ def _gaps(coverage: ScanCoverage, comparison: Comparison | None) -> list[str]:
     out.append(_list(coverage.notes) if coverage.notes else "<p>Every source file was checked with every rule.</p>")
     if comparison and comparison.notes:
         out.append("<p>Differences between the two scans:</p>" + _list(comparison.notes))
-    missed = [*coverage.files_not_scanned, *coverage.files_partly_scanned, *coverage.files_unread, *coverage.ai.files_failed]
+    missed = [*coverage.source_left_out, *coverage.files_not_scanned, *coverage.files_partly_scanned, *coverage.files_unread, *coverage.ai.files_failed]
     if missed:
         out.append(_table(("File", "Reason"), [(f"<code>{escape(f.path)}</code>", escape(f.reason)) for f in missed]))
     if coverage.ai.left_out:

@@ -28,7 +28,7 @@ import pathspec
 from app.core.models import SEVERITY_ORDER, Category, CodeMap, Issue, ScannerRun, Severity
 from app.services import weaknesses
 from app.services.codemap import TEST_CODE
-from app.services.file_utils import SKIP_DIRS, load_gitignore_specs
+from app.services.file_utils import SKIP_DIRS, Selection
 from app.services.processes import Cancelled, ProcessError, execute, find_program
 
 log = logging.getLogger(__name__)
@@ -461,18 +461,17 @@ def select(names: str) -> list[Scanner]:
 
 def _copy_code(repo: Path, code: Path, max_file_size_kb: int, exclude: Sequence[str]) -> list[str]:
     """Copy regular files, and return their paths. Links and scanner settings stay behind."""
-    gitignore = load_gitignore_specs(str(repo))
+    selection = Selection(repo)
     excluded = pathspec.PathSpec.from_lines("gitwildmatch", exclude)
     copied = []
-    skip = SKIP_DIRS - {".github"}
     for root, dirs, names in os.walk(repo):
-        dirs[:] = [d for d in dirs if d not in skip and not (Path(root) / d).is_symlink()]
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (Path(root) / d).is_symlink()]
         for name in names:
             source = Path(root) / name
             relative = source.relative_to(repo).as_posix()
             if name.lower() in _SCANNER_SETTINGS or excluded.match_file(relative):
                 continue
-            if gitignore and gitignore.match_file(relative):
+            if selection.ignores(relative):
                 continue
             try:
                 if source.is_symlink() or not source.is_file() or source.stat().st_size > max_file_size_kb * 1024:

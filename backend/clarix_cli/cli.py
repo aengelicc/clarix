@@ -92,7 +92,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument(
         "--include-hidden", action="store_true",
-        help="Include hidden files and dotfile directories (default: skip).",
+        help="Include hidden files and dotfile directories (default: only programs that git tracks).",
     )
     scan.add_argument(
         "--quiet", "-q", action="store_true",
