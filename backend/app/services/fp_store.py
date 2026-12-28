@@ -1,15 +1,19 @@
 """False-positive marks: findings that a person reviewed and wants left out.
 
-A mark hides one rule in one file of one project, or one AI finding by the text
-of its description. The report still lists every hidden finding with the reason
+A mark hides what one rule reports on one line of one file, recognised by the
+line's text, or in the whole file. For an AI finding it goes by the text of the
+description. The report still lists every hidden finding with the reason
 that was given, so an auditor can see what was set aside.
 
-Marks made before marks knew their project have none, and apply everywhere.
+Marks from older versions can lack a project, and then apply everywhere. They
+have no scope, cover the whole file, and also hide a finding that was merged
+with one of their rule, as they did when they were made.
 """
 import hashlib
 import logging
 import os
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -40,31 +44,44 @@ def list_marks(project: str | None = None) -> list[dict[str, Any]]:
     return [m for m in _store.read().get("marks", []) if project is None or m.get("project") in (None, project)]
 
 
-def _matches(mark: dict[str, Any], file_path: str, rule_id: str | None, description_hash: str | None) -> bool:
-    return _path(mark["file_path"]) == _path(file_path) and (
-        rule_id is not None and mark.get("rule_id") == rule_id
-        or description_hash is not None and mark.get("description_hash") == description_hash
-    )
+def _matches(mark: dict[str, Any], file_path: str, rule_id: str | None, description_hash: str | None,
+             line_hash: str | None, merged_rules: Sequence[str]) -> bool:
+    if _path(mark["file_path"]) != _path(file_path):
+        return False
+    if rule_id is None:
+        return description_hash is not None and mark.get("description_hash") == description_hash
+    if not mark.get("scope") and mark.get("rule_id") in merged_rules:
+        return True
+    return mark.get("rule_id") == rule_id and mark.get("line_hash") in (None, line_hash)
 
 
 def find_mark(file_path: str, rule_id: str | None = None, description_hash: str | None = None,
-              project: str | None = None) -> dict[str, Any] | None:
-    """The mark that hides this finding, if there is one."""
+              project: str | None = None, line_hash: str | None = None,
+              merged_rules: Sequence[str] = ()) -> dict[str, Any] | None:
+    """The mark that hides this finding, if there is one.
+
+    `rule_id` is the main rule of the finding, and `merged_rules` are the others that reported it.
+    """
     if not file_path:
         return None
     return next((m for m in _store.read().get("marks", [])
-                 if m.get("project") in (None, project) and _matches(m, file_path, rule_id, description_hash)), None)
+                 if m.get("project") in (None, project) and _matches(
+                     m, file_path, rule_id, description_hash, line_hash, merged_rules)), None)
 
 
 def add_mark(file_path: str, reason: str = "", rule_id: str | None = None, description_hash: str | None = None,
-             marked_by: str = "user", project: str | None = None, description: str | None = None) -> dict[str, Any]:
-    """Add a mark and return it. A finding that is already marked keeps its first mark."""
+             marked_by: str = "user", project: str | None = None, description: str | None = None,
+             line_hash: str | None = None, line: int | None = None) -> dict[str, Any]:
+    """Add a mark and return it. A finding that is already marked keeps its first mark.
+
+    A mark for a rule covers the whole file unless `line_hash` names one line.
+    """
     if not file_path:
         raise ValueError("file_path is required")
     if (rule_id is None) == (description_hash is None):
         raise ValueError("Exactly one of rule_id (rules and scanners) or description_hash (AI findings) must be set.")
     with _store.lock:
-        existing = find_mark(file_path, rule_id, description_hash, project)
+        existing = find_mark(file_path, rule_id, description_hash, project, line_hash)
         if existing:
             return existing
         mark = {
@@ -74,6 +91,9 @@ def add_mark(file_path: str, reason: str = "", rule_id: str | None = None, descr
             "rule_id": rule_id,
             "description_hash": description_hash,
             "description": description,
+            "scope": "finding" if rule_id is None else "line" if line_hash else "file",
+            "line_hash": line_hash if rule_id else None,
+            "line": line,
             "reason": reason,
             "marked_at": datetime.now(UTC).isoformat(),
             "marked_by": marked_by,

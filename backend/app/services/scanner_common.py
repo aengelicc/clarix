@@ -25,6 +25,11 @@ _LANGUAGE_PARENT = {
     "React JSX": "JavaScript",
     "React TSX": "TypeScript",
     "Bash": "Shell",
+    "Jinja": "HTML",
+    "Vue": "HTML",
+    "Svelte": "HTML",
+    "EJS": "HTML",
+    "Handlebars": "HTML",
 }
 
 

@@ -1,5 +1,9 @@
 """Pydantic models for the false-positive tracking API."""
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+MarkScope = Literal["line", "file", "finding"]
 
 
 class FPMarkCreate(BaseModel):
@@ -15,6 +19,9 @@ class FPMarkCreate(BaseModel):
     description_hash: str | None = Field(
         default=None, description="sha256 of the LLM issue description; use fp_store.hash_description()"
     )
+    line_hash: str | None = Field(
+        default=None, description="Of the finding. With it, a rule_id mark covers that line only; without it, the whole file"
+    )
     marked_by: str = Field(default="user", description="Identity of the marker (user, ci, etc.)")
     project: str | None = Field(default=None, description="Repository or folder the mark is for. Empty means all.")
 
@@ -24,6 +31,10 @@ class FindingMark(BaseModel):
     file: str = Field(..., min_length=1)
     rule_id: str | None = None
     description: str
+    line_hash: str | None = Field(default=None, description="Of the finding, when several lines have the same rule")
+    scope: Literal["line", "file"] | None = Field(
+        default=None, description="The line, or all that the rule reports in the file. Default: the line if there is a line_hash"
+    )
     reason: str = Field(..., min_length=1, description="Shown to auditors")
 
 
@@ -34,6 +45,10 @@ class FPMark(BaseModel):
     rule_id: str | None = None
     description_hash: str | None = None
     description: str | None = None  # of the finding that was marked
+    # "finding" is one AI finding. None on marks from older versions, which cover a rule in the whole file.
+    scope: MarkScope | None = None
+    line_hash: str | None = None
+    line: int | None = None  # where it was when it was marked
     reason: str = ""
     marked_at: str
     marked_by: str = "user"

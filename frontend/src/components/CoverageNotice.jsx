@@ -58,6 +58,7 @@ export default function CoverageNotice({ coverage }) {
           <ul className="mt-1 list-disc pl-5 text-sm text-amber-900">
             {coverage.notes.map((note) => <li key={note}>{note}</li>)}
           </ul>
+          <FileList title="Folders and file types that were not scanned" files={coverage.source_left_out} />
           <FileList title="Files not scanned" files={coverage.files_not_scanned} />
           <FileList title="Files partly scanned" files={coverage.files_partly_scanned} />
           <FileList title="Files that a scanner could not parse" files={coverage.files_unread} />

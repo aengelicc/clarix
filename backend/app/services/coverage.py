@@ -18,9 +18,17 @@ from app.services.file_utils import Discovery
 from app.services.frameworks import CONTROLS, FRAMEWORKS
 from app.services.weaknesses import WEAKNESSES
 
+_MAX_NAMED = 10  # folders and file types in the notes; the report lists them all
+
 
 def fingerprint(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+
+
+def rules_version() -> str:
+    """Changes when a rule is added, removed, edited or turned on or off."""
+    return fingerprint("\n".join(sorted(
+        f"{r.id}\t{r.pattern}\t{r.language}\t{r.severity.value}" for r in rules_store.get_active_rules())))
 
 
 def _count(n: int, singular: str) -> str:
@@ -36,6 +44,10 @@ def _notes(c: ScanCoverage) -> list[str]:
     if c.files_not_scanned:
         n = len(c.files_not_scanned)
         notes.append(f"{_count(n, 'source file')} of {c.files_found:,} {_was(n)} not scanned.")
+    shown = c.source_left_out[:_MAX_NAMED]
+    notes += [f"{f.path} was not scanned: {f.reason}." for f in shown]
+    if more := len(c.source_left_out) - len(shown):
+        notes.append(f"Source code in {_count(more, 'other place')} was not scanned.")
     if c.files_partly_scanned:
         n = len(c.files_partly_scanned)
         notes.append(f"{_count(n, 'file')} {_was(n)} only partly scanned because rules timed out.")
@@ -91,6 +103,7 @@ def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discover
     ]
     if discovery:
         c.files_not_scanned += [UncheckedFile(path=p, reason=r) for p, r in discovery.not_scanned]
+        c.source_left_out = [UncheckedFile(path=p, reason=r) for p, r in discovery.source_left_out]
         c.excluded_directories = discovery.excluded_directories
         c.hidden_files = discovery.hidden_files
         c.gitignored_files = discovery.gitignored_files
@@ -124,7 +137,7 @@ def apply_coverage_to_checklists(
     rules = rules_store.get_all_rules()
     # The controls that each external scanner used in this scan can show a problem with.
     covered = {s.id: [ref for w in s.weaknesses for ref in WEAKNESSES[w].refs] for s in SCANNERS}
-    files_missed = bool(c.files_not_scanned or c.files_partly_scanned)
+    files_missed = bool(c.files_not_scanned or c.files_partly_scanned or c.source_left_out)
     for scanner, template in CONTROLS.items():
         for item, spec in zip(checklists[scanner], template, strict=True):
             if item.status == "fail":

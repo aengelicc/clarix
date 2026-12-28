@@ -301,7 +301,7 @@ def test_only_the_same_problem_is_merged():
         _found("custom-1"), _found("custom-1"),
     ])
     assert [i.rule_id for i in merged] == ["bandit:B608", "bandit:B602", "hipaa-003", "custom-1", "custom-1"]
-    assert merged[0].severity == Severity.CRITICAL
+    assert merged[0].severity == Severity.MEDIUM  # the scanner reads the code, the rule only its text
     assert merged[0].also_found_by == ["hipaa-003"]
 
 

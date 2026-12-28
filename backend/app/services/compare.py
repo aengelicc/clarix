@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.core.models import SEVERITY_ORDER, Issue, ProjectReport, SuppressedFinding
 from app.services.external_scanners import SCANNERS
+from app.services.file_utils import ADDED_EXTENSIONS, CODE_EXTENSIONS
 from app.services.sarif import all_issues
 from app.services.weaknesses import WEAKNESSES
 
@@ -156,7 +157,7 @@ class _Coverage:
         if not self.c.rules_run:
             return None if self.c.rules_enabled == self.c.rules_total else "Some rules were turned off."
         if rule not in self.c.rules_run:
-            return f"Rule {rule} was turned off."
+            return f"Rule {rule} was turned off or did not exist."
         if other.c.rules_run.get(rule, self.c.rules_run[rule]) != self.c.rules_run[rule]:
             return f"Rule {rule} was changed between the scans."
         return None
@@ -177,12 +178,23 @@ class _Coverage:
         return "The AI did not report this again, which does not prove that it is fixed. Check it by hand."
 
 
+def _reads(report: ProjectReport, path: str) -> bool:
+    """Whether the Clarix that made this report read files of this type."""
+    suffix = Path(path).suffix.lower()
+    return not suffix or suffix in report.metadata.get("file_types", CODE_EXTENSIONS - ADDED_EXTENSIONS)
+
+
 def _settings_notes(earlier: ProjectReport, later: ProjectReport) -> list[str]:
     notes = []
     if earlier.metadata.get("analysis_mode") != later.metadata.get("analysis_mode"):
         notes.append("The two scans used different analysis modes.")
     elif earlier.metadata.get("llm_model") != later.metadata.get("llm_model"):
         notes.append("The two scans used different AI models.")
+    if earlier.metadata.get("rules_version") != later.metadata.get("rules_version"):
+        notes.append("Clarix's rules changed between the two scans, so some findings can be new or gone without a change in the code.")
+    if earlier.metadata.get("severity_policy") != later.metadata.get("severity_policy"):
+        notes.append("Clarix decides the severity of a finding in another way since the earlier scan, so it can differ "
+                     "without a change in the code.")
     a, b = ({s.id: s for s in r.coverage.scanners} if r.coverage else {} for r in (earlier, later))
     for id_ in a.keys() & b.keys():
         if a[id_].version and b[id_].version and a[id_].version != b[id_].version:
@@ -243,6 +255,8 @@ def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
             missed = old.why_not_checked(issue, now)
             if missed and "Check that it was deleted" not in missed:
                 reason = f"It may not be new. In the earlier scan: {missed}"
+        elif issue.source != "llm" and not _reads(earlier, _path(issue)):
+            reason = "It may not be new. This file type was not scanned before."
         result.new.append(ComparedFinding(issue=issue, reason=reason))
 
     for name in ("fixed", "unconfirmed", "remaining", "new"):

@@ -60,7 +60,7 @@ def _kill(process: subprocess.Popen) -> None:
 
 
 def execute(command: list[str], work: Path, timeout: float, cancel: threading.Event | None,
-            output: Path | None = None) -> int:
+            output: Path | None = None, extra_env: dict[str, str] | None = None) -> int:
     """Run a program in an empty folder and return its exit code.
 
     What it prints goes to `work`/log.txt, or its normal output to `output`.
@@ -69,7 +69,7 @@ def execute(command: list[str], work: Path, timeout: float, cancel: threading.Ev
     empty.mkdir(exist_ok=True)
     with open(work / "log.txt", "wb") as log, open(output or os.devnull, "wb") as out:
         process = subprocess.Popen(
-            command, cwd=empty, env=_environment(command), stdin=subprocess.DEVNULL, stdout=out if output else log, stderr=log,
+            command, cwd=empty, env=_environment(command) | (extra_env or {}), stdin=subprocess.DEVNULL, stdout=out if output else log, stderr=log,
             start_new_session=True,
         )
         deadline = time.monotonic() + timeout

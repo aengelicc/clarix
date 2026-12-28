@@ -10,10 +10,13 @@ export function useMarks(scanId) {
 
   return useMemo(() => ({
     list,
-    add: async (issue, reason) => {
+    add: async (issue, reason, scope) => {
       await requestJson(`/scans/${scanId}/false-positives`, {
         method: 'POST',
-        body: JSON.stringify({ file: issue.file, rule_id: issue.rule_id || null, description: issue.description, reason }),
+        body: JSON.stringify({
+          file: issue.file, rule_id: issue.rule_id || null, description: issue.description, reason,
+          ...(issue.rule_id && { scope, line_hash: issue.line_hash }),
+        }),
       });
       await load();
     },
