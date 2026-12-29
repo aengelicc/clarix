@@ -17,8 +17,10 @@ from app.services import report_content as rc
 from app.services.report_charts import INK, LINE, MUTED, NAVY, SEVERITY_COLORS, draw_png
 
 _PALE = "#f4f6f9"
-_MONO = "Consolas"
-_FONT = "Calibri"
+# Both come with Windows and macOS. Calibri and Consolas only come with Office, which other programs on a Mac cannot use:
+# Quick Look then shows a serif font.
+_MONO = "Courier New"
+_FONT = "Arial"
 
 
 def _clean(text: str) -> str:
@@ -30,6 +32,14 @@ def _element(name: str, /, **attributes: Any):
     for key, value in attributes.items():
         element.set(qn(f"w:{key}"), str(value))
     return element
+
+
+def _set_fonts(properties, name: str) -> None:
+    """One font for every kind of text. A theme would come before the name, so it goes."""
+    fonts = properties.get_or_add_rFonts()
+    fonts.attrib.clear()
+    for kind in ("ascii", "hAnsi", "eastAsia", "cs"):
+        fonts.set(qn(f"w:{kind}"), name)
 
 
 def _shade(cell, color: str) -> None:
@@ -67,6 +77,8 @@ class _Writer:
         section.top_margin, section.bottom_margin = Pt(50), Pt(50)
         self.doc.core_properties.title = _clean(self.source.title)[:255]
         self.doc.core_properties.author = "Clarix"
+        for defaults in self.doc.styles.element.iter(qn("w:rPrDefault")):
+            _set_fonts(defaults.find(qn("w:rPr")), _FONT)
         self._style("Normal", 10, INK, after=6, line=1.08)
         self._style("Heading 1", 18, NAVY, bold=True, before=16, after=6)
         self._style("Heading 2", 13, NAVY, bold=True, before=10, after=4)
@@ -94,11 +106,9 @@ class _Writer:
                keep: bool = False, indent: float = 0) -> None:
         known = self.doc.styles
         style = known[name] if name in known else known.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
-        style.font.name, style.font.size, style.font.bold = _FONT, Pt(size), bold
+        style.font.size, style.font.bold = Pt(size), bold
         style.font.color.rgb = RGBColor.from_string(color[1:].upper())
-        fonts = style.element.get_or_add_rPr().get_or_add_rFonts()
-        for theme in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
-            fonts.attrib.pop(qn(f"w:{theme}"), None)
+        _set_fonts(style.element.get_or_add_rPr(), _FONT)
         shape = style.paragraph_format
         shape.space_before, shape.space_after, shape.line_spacing = Pt(before), Pt(after), line
         if keep:
@@ -123,7 +133,7 @@ class _Writer:
             fill: str | None = None):
         run = paragraph.add_run(_clean(text))
         if mono:
-            run.font.name = _MONO
+            _set_fonts(run._r.get_or_add_rPr(), _MONO)
         if size:
             run.font.size = Pt(size)
         if color:
@@ -169,6 +179,10 @@ class _Writer:
         for edge, size in (("top", padding[0]), ("left", padding[1]), ("bottom", padding[0]), ("right", padding[1])):
             margins.append(_element(edge, w=size, type="dxa"))
         properties = table._tbl.tblPr
+        # Word and LibreOffice go by this. Quick Look on a Mac ignores it and makes tables narrower.
+        width = properties.find(qn("w:tblW"))
+        width.set(qn("w:type"), "dxa")
+        width.set(qn("w:w"), str(round(sum(widths) * 20)))
         properties.append(_element("tblInd", w=0, type="dxa"))
         properties.append(properties.find(qn("w:tblLayout")))  # the order that Word expects
         properties.append(margins)

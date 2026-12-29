@@ -4,6 +4,7 @@ from typing import Literal, get_args
 from app.core.models import ProjectReport
 from app.services.audit_report import build_audit_report
 from app.services.compare import Comparison
+from app.services.lifetime import ProjectState
 from app.services.load_test import LoadTestResult
 from app.services.report_content import Detail, build_document
 
@@ -16,8 +17,9 @@ MEDIA_TYPES: dict[str, str] = {
 
 
 def write_report(format_: ReportFormat, report: ProjectReport, comparison: Comparison | None = None, framework: str | None = None,
-                 detail: Detail = "serious", report_sha256: str = "", load_test: LoadTestResult | None = None) -> bytes:
-    """Raises ValueError when the file cannot be made, with the reason."""
+                 detail: Detail = "serious", report_sha256: str = "", load_test: LoadTestResult | None = None,
+                 project: ProjectState | None = None) -> bytes:
+    """`project` is for PDF and Word. Raises ValueError when the file cannot be made, with the reason."""
     if format_ == "html":
         return build_audit_report(report, comparison, framework, report_sha256, load_test).encode("utf-8", errors="replace")
     try:
@@ -28,4 +30,4 @@ def write_report(format_: ReportFormat, report: ProjectReport, comparison: Compa
             from app.services.report_word import write_word as write
     except ImportError:
         raise ValueError("PDF and Word reports need more packages. Install them with: pip install python-docx reportlab pillow") from None
-    return write(build_document(report, comparison, framework, detail, report_sha256, load_test))
+    return write(build_document(report, comparison, framework, detail, report_sha256, load_test, project))

@@ -7,6 +7,7 @@ only counted, like in the audit report.
 """
 from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from statistics import median
 from typing import Literal
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.core.models import SEVERITY_ORDER, Issue, ScanCoverage
 from app.services import database, history
 from app.services.ai_review import describe_models
-from app.services.compare import AI_SAYS_GONE, AI_TAKES_BACK, path_of
+from app.services.compare import AI_SAYS_GONE, AI_TAKES_BACK, ComparedFinding, path_of
 from app.services.history import DECIDED, Finding, HistoryError, by_severity, state_on
 from app.services.topic_review import QUALITY
 
@@ -439,3 +440,48 @@ def list_projects() -> list[ProjectSummary]:
                 scans=row["scans"], reports=row["reports"], last_scan=row["last_scan"], same_as=row["same_as"],
                 open=sum(f.state_on(today) in ("open", "unconfirmed") and _counts(f.issue) == "app" for f in found)))
     return result
+
+
+@dataclass
+class ProjectState:
+    """Where a project stands after its last scan, counted as in `list_projects`. For the report on that scan."""
+    open: set[int]  # places in `compare.findings` of the report, of what counts as open
+    new: set[int]  # the part of `open` that this scan found first, or that came back in it
+    earlier: list[ComparedFinding]  # open, but not reported by this scan
+    fixed: list[ComparedFinding]  # this scan showed it
+    all_fixed: list[Issue]  # by any scan or person
+
+
+def state_after(scan_id: str) -> ProjectState | None:
+    """None when the scan is not the last one of its project, or is not in the history."""
+    with database.connect() as db:
+        row = db.execute("SELECT project_id FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    if not row or not row["project_id"]:
+        return None
+    project_id = row["project_id"]
+    history.catch_up(project_id)
+    with database.connect() as db:
+        rows = db.execute("SELECT id, scan_id FROM history_scans WHERE project_id = ? ORDER BY at", (project_id,)).fetchall()
+        if not rows or rows[-1]["scan_id"] != scan_id:
+            return None
+        known = {f.id: f for f in history.findings_in(db, project_id)}
+        # In the order that they happened, so the last reason is the one that counts.
+        reasons = {e["finding_id"]: e["reason"] for e in db.execute(
+            "SELECT e.finding_id, e.reason FROM finding_events e JOIN findings f ON f.id = e.finding_id "
+            "WHERE f.project_id = ? AND e.event = 'unconfirmed' ORDER BY e.id", (project_id,))}
+        # A scan that was continued is in the history once for each part.
+        events = db.execute("SELECT finding_id, history_scan_id, event, position FROM finding_events WHERE history_scan_id IN "
+                            "(SELECT id FROM history_scans WHERE project_id = ? AND scan_id = ?)", (project_id, scan_id)).fetchall()
+    today = history.now()[:10]
+    is_open = {f.id for f in known.values() if f.state_on(today) in ("open", "unconfirmed")}
+    here = {e["finding_id"]: e["position"] for e in events if e["position"] is not None and e["history_scan_id"] == rows[-1]["id"]}
+    fixed = {e["finding_id"] for e in events if e["event"] == "fixed"}
+    return ProjectState(
+        open={place for id_, place in here.items() if id_ in is_open},
+        new={here[e["finding_id"]] for e in events if e["event"] in ("opened", "reopened") and e["finding_id"] in is_open & here.keys()},
+        earlier=[ComparedFinding(issue=f.issue, reason=reasons.get(f.id, "") if f.state == "unconfirmed" else
+                                 "The AI did not report this again, but the file has not changed." if f.issue.source == "llm" else "")
+                 for f in known.values() if f.id in is_open and f.id not in here],
+        fixed=[ComparedFinding(issue=f.issue) for f in known.values() if f.id in fixed and f.state == "fixed"],
+        all_fixed=[f.issue for f in known.values() if f.state == "fixed"],
+    )

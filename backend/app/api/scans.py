@@ -17,7 +17,7 @@ from app.core.models import (
     RescanRequest,
     ScanSummary,
 )
-from app.services import fp_store, history, load_jobs, projects, report_files, scans
+from app.services import fp_store, history, lifetime, load_jobs, projects, report_files, scans
 from app.services.ai_review import (
     AIModel,
     AIReviewEstimate,
@@ -298,14 +298,17 @@ def get_audit_report(scan_id: str, baseline: str | None = None, framework: str |
                      detail: report_files.Detail = "serious"):
     """The report on a scan as one file, for one framework or all of them.
 
-    HTML is for an auditor. PDF and Word start with a page for people who decide, and take `detail`.
+    HTML is for an auditor. PDF and Word start with a page for people who decide, and take `detail`. They count like
+    the history of the project, unless another scan than the one before is chosen to compare with.
     """
     report = _report(scan_id)
     comparison = _compare(scan_id, report, baseline)
+    from_history = format != "html" and comparison is not None and baseline in (None, scans.previous_id(scan_id))
     try:
         saved = scans.get_report(scan_id) or ""
         file = report_files.write_report(format, report, comparison, framework, detail,
-                                         hashlib.sha256(saved.encode()).hexdigest(), load_jobs.latest_result(_source(scan_id)))
+                                         hashlib.sha256(saved.encode()).hexdigest(), load_jobs.latest_result(_source(scan_id)),
+                                         lifetime.state_after(scan_id) if from_history else None)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return Response(

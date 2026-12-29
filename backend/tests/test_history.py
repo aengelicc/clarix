@@ -5,15 +5,19 @@ import sqlite3
 import subprocess
 import time
 from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from app.core.config import settings
 from app.core.models import AnalyzeRequest, SecurityRuleUpdate
 from app.main import app
 from app.services import database, decisions, fp_store, history, lifetime, projects, rules_store, scans
+from app.services import report_content as rc
+from app.services.compare import compare, load_report
 from app.services.git_info import read_checkout, remote_key
 from app.services.history import DecisionInput, HistoryError
 from app.services.lifetime import build_lifetime
@@ -49,12 +53,20 @@ def repo(tmp_path):
 
 def _scan(source, label=None) -> str:
     scan_id = scans.start(AnalyzeRequest(source=str(source), analysis_mode="static", label=label))
+    _wait(scan_id)
+    return scan_id
+
+
+def _wait(scan_id) -> None:
     deadline = time.time() + 20
     while scan_id in scans._jobs:
         assert time.time() < deadline
         time.sleep(0.01)
     assert scans.get(scan_id).status == "completed", scans.get(scan_id).error
-    return scan_id
+
+
+def _words(document) -> str:
+    return "\n".join(b.text for b in document.blocks if isinstance(b, rc.Para))
 
 
 def _project(scan_id) -> str:
@@ -174,6 +186,62 @@ def test_the_ledger_and_the_report_agree(repo):
     (repo / "a.py").write_text(SQL)
     _scan(repo)
     assert {f.id: f.state for f in history.read_findings(project)} == {f.id: f.state for f in build_lifetime(project).findings}
+
+
+def test_the_word_and_pdf_reports_count_like_the_project(repo, client, monkeypatch):
+    for name, text in {"a.py": EVAL, "b.py": EVAL, "gone.py": EVAL, "later.py": SHELL, "risk.py": EVAL}.items():
+        (repo / name).write_text(text)
+    monkeypatch.setattr(settings, "scanners", "bandit")
+    first = _scan(repo)
+    project = _project(first)
+    monkeypatch.setattr(settings, "scanners", "none")
+    (repo / "gone.py").unlink()
+    between = _scan(repo)
+    (repo / "a.py").write_text("x = 1\n")
+    (repo / "new.py").write_text(EVAL)
+    last = _scan(repo)
+    risk = next(f for f in build_lifetime(project).findings if f.file == "risk.py" and f.state == "open")
+    history.decide(project, risk.id, _decision("not_applicable"))
+    scans.delete(between)  # its history stays
+
+    old, new = (load_report(scans.get_report(i)) for i in (first, last))
+    state = lifetime.state_after(last)
+    [listed] = lifetime.list_projects()
+    life = build_lifetime(project)
+    assert len(state.open) + len(state.earlier) == listed.open == life.summary.open
+    assert len(state.all_fixed) == life.summary.fixed and len(state.fixed) == life.scans[-1].fixed
+    text = _words(rc.build_document(new, compare(old, new), project=state))
+    assert f"The whole project has {listed.open} open findings, {life.summary.open_by_severity['critical']} of them critical" in text and "1 finding of this scan is not in that total" in text
+    assert f"Over all scans, {life.summary.fixed} are fixed." in text
+    pdf = client.get(f"/api/scans/{last}/audit-report", params={"format": "pdf"}).content
+    front = " ".join((PdfReader(BytesIO(pdf)).pages[0].extract_text() or "").split())
+    assert f"The whole project has {listed.open} open findings" in front
+
+    # Without the history it says what it compares, and an older scan does not get the numbers of today.
+    assert "These numbers compare two scans only." in _words(rc.build_document(new, compare(old, new)))
+    assert lifetime.state_after(first) is None
+
+
+def test_a_comparison_knows_of_a_file_deleted_before_the_scan_in_between(repo):
+    (repo / "a.py").write_text(EVAL)
+    first = _scan(repo)
+    (repo / "a.py").unlink()
+    _scan(repo)
+    changes = compare(*(load_report(scans.get_report(i)) for i in (first, _scan(repo))))
+    assert changes.fixed and not changes.unconfirmed
+
+
+def test_a_continued_scan_counts_as_one(repo):
+    for name in ("a.py", "b.py", "c.py"):
+        (repo / name).write_text(EVAL)
+    _scan(repo)
+    (repo / "a.py").unlink()
+    last = _scan(repo)
+    (repo / "b.py").unlink()
+    scans.resume(last, AnalyzeRequest(source=str(repo), analysis_mode="static"))
+    _wait(last)
+    state = lifetime.state_after(last)
+    assert {f.issue.file for f in state.fixed} == {"a.py", "b.py"} and not state.earlier
 
 
 def test_counts_leave_out_tests_and_speed_but_say_so(repo):
