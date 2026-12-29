@@ -444,8 +444,9 @@ class _Report:
         colors = {"fail": "#13233f", "incomplete": "#2b62ad", "no_findings": "#84b9f3", "not_checked": "#c5ccd6"}
         rows = []
         for framework in self.frameworks:
-            count = Counter(c.status if c.status in colors else "not_checked" for c in checklist(self.report, framework).items)
-            rows.append((framework.name, [Part(STATUS[s], count[s], color) for s, color in colors.items()]))
+            used = checklist(self.report, framework)
+            count = Counter(c.status if c.status in colors else "not_checked" for c in used.items)
+            rows.append((framework.name if len(framework.name) < 22 else used.label or framework.name, [Part(STATUS[s], count[s], color) for s, color in colors.items()]))
         return stacked(rows, PAGE_WIDTH, share=True)
 
     # --- for people who fix
