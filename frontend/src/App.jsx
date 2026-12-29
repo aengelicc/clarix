@@ -20,7 +20,7 @@ class AppErrorBoundary extends Component {
         <div className="max-w-2xl mx-auto mt-16 p-6 bg-red-50 border border-red-200 rounded-xl">
           <h2 className="text-red-800 font-semibold text-lg mb-2">Something went wrong rendering the report</h2>
           <p className="text-red-700 text-sm mb-4">{this.state.error.message}</p>
-          <pre className="text-xs bg-slate-900 text-slate-200 p-4 rounded-lg overflow-auto max-h-48 whitespace-pre-wrap mb-4">
+          <pre className="text-xs bg-code text-code-text p-4 rounded-lg overflow-auto max-h-48 whitespace-pre-wrap mb-4">
             {this.state.error.stack}
           </pre>
           <button onClick={() => this.setState({ error: null })} className="btn-secondary text-sm">

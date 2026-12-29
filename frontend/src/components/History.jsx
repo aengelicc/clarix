@@ -7,12 +7,12 @@ import { SEVERITY_COLORS } from './IssueList';
 
 const MAX_LISTED = 100;
 const FORMATS = [['html', 'HTML'], ['docx', 'Word'], ['csv', 'CSV'], ['json', 'JSON']];
-// One hue from dark to light, because severity is an order. The HTML report uses the same colors.
+// One hue in steps, because severity is an order: the worst stands out most from the card. The colors are in index.css.
 const SERIES = [
-  { key: 'low', name: 'Low and info', color: '#84b9f3' },
-  { key: 'medium', name: 'Medium', color: '#338ced' },
-  { key: 'high', name: 'High', color: '#1b64be' },
-  { key: 'critical', name: 'Critical', color: '#0e3d7e' },
+  { key: 'low', name: 'Low and info', color: 'var(--severity-low)' },
+  { key: 'medium', name: 'Medium', color: 'var(--severity-medium)' },
+  { key: 'high', name: 'High', color: 'var(--severity-high)' },
+  { key: 'critical', name: 'Critical', color: 'var(--severity-critical)' },
 ];
 const EVENTS = {
   opened: 'Found', unconfirmed: 'Not confirmed as fixed', fixed: 'Fixed', reopened: 'Reopened', false_positive: 'False positive',
@@ -214,13 +214,13 @@ function Trend({ scans }) {
       <div className="mt-3 h-56">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ left: -16, right: 8 }}>
-            <CartesianGrid vertical={false} stroke="#e2e8f0" />
-            <XAxis dataKey="id" tickFormatter={(id) => ticks[id]} tick={{ fontSize: 11, fill: '#475569' }} tickLine={false} />
-            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} tickLine={false} axisLine={false} />
-            <Tooltip content={<ChartTooltip />} cursor={{ fill: '#f1f5f9' }} />
+            <CartesianGrid vertical={false} stroke="rgb(var(--slate-200))" />
+            <XAxis dataKey="id" tickFormatter={(id) => ticks[id]} tick={{ fontSize: 11, fill: 'rgb(var(--slate-600))' }} tickLine={false} />
+            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'rgb(var(--slate-600))' }} tickLine={false} axisLine={false} />
+            <Tooltip content={<ChartTooltip />} cursor={{ fill: 'rgb(var(--slate-100))' }} />
             <Legend iconType="square" iconSize={10} formatter={(text) => <span className="text-xs text-slate-700">{text}</span>} />
             {SERIES.map((s) => (
-              <Bar key={s.key} dataKey={s.key} name={s.name} stackId="open" fill={s.color} stroke="#ffffff" strokeWidth={1} maxBarSize={24} isAnimationActive={false} />
+              <Bar key={s.key} dataKey={s.key} name={s.name} stackId="open" fill={s.color} stroke="rgb(var(--surface))" strokeWidth={1} maxBarSize={24} isAnimationActive={false} />
             ))}
           </BarChart>
         </ResponsiveContainer>

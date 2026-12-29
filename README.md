@@ -114,6 +114,8 @@ Open **http://localhost:5173** — the dev server proxies API calls to `:8000` a
 2. *(Optional)* Open **Analysis Settings** to pick an LLM provider, or toggle **Static analysis only** to skip LLM calls entirely.
 3. Click **Start Analysis**.
 
+Clarix follows the light or dark setting of your computer. The switch at the top right picks one for this browser.
+
 Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, with tabs for the fix plan, changes since the last scan, each kind of finding, architecture, compliance and files. The Compliance tab has a view for each [compliance framework](#-compliance-frameworks).
 
 ### From report to fixed
