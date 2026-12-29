@@ -10,6 +10,7 @@
  "refs": "ASI\\d\\d:2026",
  "source": "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/",
  "checked": "2026-12-29",
+ "watch": {"url": "https://genai.owasp.org/llm-top-10/", "pattern": "Agentic Top 10 (20\\d\\d)"},
  "upcoming": "",
  "disclaimer": "It shows what can be read from the code. It does not attack the running application or test the model's answers.",
  "controls": [

@@ -9,6 +9,7 @@
  "refs": "CIS v8(\\.1)? ",
  "source": "https://www.cisecurity.org/controls/v8-1",
  "checked": "2026-12-29",
+ "watch": {"url": "https://www.cisecurity.org/controls", "pattern": "CIS Controls v(\\d+(?:\\.\\d+)*)"},
  "upcoming": "",
  "disclaimer": "It covers only the controls that show in code and configuration.",
  "controls": [

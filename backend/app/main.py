@@ -13,6 +13,7 @@ from app.api.frameworks import router as frameworks_router
 from app.api.projects import router as projects_router
 from app.api.rules import router as rules_router
 from app.api.scans import router as scans_router
+from app.api.updates import router as updates_router
 from app.core.auth import require_auth
 from app.core.config import settings
 from app.services import database
@@ -52,6 +53,7 @@ app.include_router(scans_router, prefix="/api", tags=["scans"], dependencies=_au
 app.include_router(projects_router, prefix="/api", tags=["projects"], dependencies=_auth_dep)
 app.include_router(browse_router, prefix="/api", tags=["browse"], dependencies=_auth_dep)
 app.include_router(frameworks_router, prefix="/api", tags=["frameworks"], dependencies=_auth_dep)
+app.include_router(updates_router, prefix="/api", tags=["updates"], dependencies=_auth_dep)
 app.include_router(rules_router, prefix="/api", tags=["rules"], dependencies=_auth_dep)
 app.include_router(fp_marks_router, prefix="/api", tags=["fp-marks"], dependencies=_auth_dep)
 

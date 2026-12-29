@@ -9,6 +9,7 @@
  "refs": "PCI-DSS",
  "source": "https://www.pcisecuritystandards.org/document_library/",
  "checked": "2026-12-29",
+ "watch": {"url": "https://www.pcisecuritystandards.org/document_library/", "pattern": "PCI DSS v(\\d+(?:\\.\\d+)*)"},
  "upcoming": "",
  "disclaimer": "Certification requires an assessment under the PCI DSS program.",
  "controls": [

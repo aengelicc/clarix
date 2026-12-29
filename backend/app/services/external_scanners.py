@@ -73,6 +73,8 @@ class Scanner:
     module: str = ""  # Python package that is installed with Clarix
     script: str = ""  # part of Clarix
     prints_report: bool = False  # to its output instead of a file
+    tested: str = ""  # the version that Clarix is tested with, and that the Docker image has
+    latest: str = ""  # where its newest version is listed
 
     def command(self) -> list[str] | None:
         if self.script:
@@ -453,7 +455,7 @@ SCANNERS: tuple[Scanner, ...] = (
          "tls-verification", "weak-crypto", "weak-random", "debug-mode"),
         {"*": "pip install bandit"},
         lambda code, out: ["-r", str(code), "-f", "json", "-o", str(out), "-q", "--ignore-nosec", "-s", _BANDIT_SKIP],
-        _parse_bandit, module="bandit",
+        _parse_bandit, module="bandit", tested="1.9.4", latest="pypi:bandit",
     ),
     Scanner(
         "njsscan", "njsscan", "LGPL-3.0", "JavaScript and TypeScript code patterns", _JS,
@@ -461,7 +463,7 @@ SCANNERS: tuple[Scanner, ...] = (
          "path-traversal", "ssrf", "open-redirect", "tls-verification", "weak-crypto", "insecure-cookie"),
         {"*": "pipx install njsscan --include-deps"},
         lambda code, out: ["--json", "-o", str(out), str(code)],
-        _parse_njsscan,
+        _parse_njsscan, tested="1.0.2", latest="pypi:njsscan",
     ),
     Scanner(
         "gitleaks", "Gitleaks", "MIT", "secret formats", (), ("secret",),
@@ -469,7 +471,7 @@ SCANNERS: tuple[Scanner, ...] = (
          "*": "brew install gitleaks (or download it from https://github.com/gitleaks/gitleaks/releases)"},
         lambda code, out: ["dir", str(code), "-f", "json", "-r", str(out), "--redact", "--no-banner",
                            "--ignore-gitleaks-allow", "--exit-code", "0"],
-        _parse_gitleaks, ok_codes=(0,),
+        _parse_gitleaks, ok_codes=(0,), tested="8.30.1", latest="github:gitleaks/gitleaks",
     ),
     Scanner(
         "osv-scanner", "OSV-Scanner", "Apache-2.0", "known vulnerabilities in dependencies", _DEPENDENCY_FILES,
@@ -478,14 +480,14 @@ SCANNERS: tuple[Scanner, ...] = (
          "*": "brew install osv-scanner (or download it from https://github.com/google/osv-scanner/releases)"},
         lambda code, out: ["scan", "source", "-r", "--no-ignore", "--no-resolve", "--no-call-analysis=all",
                            "--format", "json", "--output-file", str(out), *_osv_offline(), str(code)],
-        _parse_osv, ok_codes=(0, 1, 128),
+        _parse_osv, ok_codes=(0, 1, 128), tested="2.8.1", latest="github:google/osv-scanner",
     ),
     Scanner(
         "checkov", "Checkov", "Apache-2.0", "infrastructure settings", _IAC, ("infrastructure",),
         {"*": "pipx install checkov"},
         lambda code, out: ["-d", str(code), "-o", "json", "--output-file-path", str(out.parent), "--compact",
                            "--skip-download", "--soft-fail", "--framework", *_IAC_FRAMEWORKS],
-        _parse_checkov, ok_codes=(0,),
+        _parse_checkov, ok_codes=(0,), tested="3.4.17", latest="pypi:checkov",
     ),
     Scanner(
         "ruff", "Ruff", "MIT", "slow and complex Python code", ("*.py",), ("blocking-async", "complex-code"),
@@ -493,13 +495,13 @@ SCANNERS: tuple[Scanner, ...] = (
         lambda code, out: ["check", "--isolated", "--no-cache", "--ignore-noqa", "--no-respect-gitignore", "--exit-zero",
                            "--select", ",".join(_RUFF_RULES), "--config", f"lint.mccabe.max-complexity={_MAX_COMPLEXITY}",
                            "--output-format", "json", "--output-file", str(out), str(code)],
-        _parse_ruff, ok_codes=(0,), module="ruff",
+        _parse_ruff, ok_codes=(0,), module="ruff", tested="0.17.8", latest="pypi:ruff",
     ),
     Scanner(
         "oxlint", "Oxlint", "MIT", "slow and complex JavaScript and TypeScript code", _JS_CODE,
         ("await-in-loop", "repeated-copy", "repeated-render", "complex-code"),
         {"*": "npm install -g oxlint"},
-        _oxlint_arguments, _parse_oxlint, prints_report=True,
+        _oxlint_arguments, _parse_oxlint, prints_report=True, tested="1.99.0", latest="npm:oxlint",
     ),
     Scanner(
         "codemap", "Code map", "MIT", "dependencies between files, and queries in loops",
@@ -579,6 +581,17 @@ def _copy_code(repo: Path, code: Path, max_file_size_kb: int, exclude: Sequence[
     # Without this file semgrep, which njsscan uses, skips folders such as tests/.
     (code / ".semgrepignore").touch()
     return copied
+
+
+def installed_version(scanner: Scanner) -> str | None:
+    """None when it is not installed, empty when it does not say."""
+    if not (command := scanner.command()):
+        return None
+    with tempfile.TemporaryDirectory(prefix="clarix-") as work:
+        try:
+            return _version(command, Path(work), 30, None)
+        except (ProcessError, OSError):
+            return ""
 
 
 def _version(command: list[str], work: Path, timeout: float, cancel: threading.Event | None) -> str:

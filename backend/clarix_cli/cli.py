@@ -208,10 +208,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     # --- frameworks ----------------------------------------------------------
-    sub.add_parser("frameworks", help="List the compliance frameworks, with the editions that Clarix uses.")
+    listed = sub.add_parser("frameworks", help="List the compliance frameworks, with the editions that Clarix uses.")
+    listed.add_argument("--check", action="store_true",
+                        help="Look for newer editions and rules. Changes nothing. Exit code 1 when there is something newer.")
 
     # --- scanners -----------------------------------------------------------
-    sub.add_parser("scanners", help="Show which external scanners are installed, and how to add the rest.")
+    listed = sub.add_parser("scanners", help="Show which external scanners are installed, and how to add the rest.")
+    listed.add_argument("--check", action="store_true",
+                        help="Look for newer versions. Changes nothing. Exit code 1 when there is something newer.")
 
     # --- load ---------------------------------------------------------------
     load = sub.add_parser(
@@ -325,6 +329,7 @@ def _format_sarif(report, issues) -> str:
 def _run_scan(args: argparse.Namespace) -> int:
     """Execute the `scan` subcommand. Returns the desired process exit code."""
     from app.core.config import settings  # local import — keep CLI importable without app init
+    from app.services import updates
     from app.services.analyzer import CodeAnalyzer
     from app.services.compare import compare, files_with_findings
     from app.services.external_scanners import select
@@ -422,6 +427,8 @@ def _run_scan(args: argparse.Namespace) -> int:
         except ValueError as e:
             print(f"warning: cannot compare: {e}", file=sys.stderr)
 
+    if newer := updates.note():
+        print(f"note: {newer}", file=sys.stderr)
     if args.output or args.format != "text":
         for note in (report.coverage.notes if report.coverage else []):
             print(f"warning: {note}", file=sys.stderr)
@@ -767,6 +774,25 @@ def _run_frameworks() -> int:
     return EXIT_OK
 
 
+def _run_check(what: str) -> int:
+    from app.services import updates
+    report = updates.check()
+    checked: list[updates.Checked] = [report.rules, *report.frameworks] if what == "frameworks" else [*report.scanners]
+    signs = {"newer": "NEWER", "current": "ok", "unknown": "?"}
+    for c in checked:
+        print(f"{signs[c.state]:<6} {c.name}")
+        if isinstance(c, updates.ScannerVersion):
+            print(f"{'':<6} installed: {'no' if c.installed is None else c.installed or 'unknown'}, "
+                  f"tested: {c.tested}, newest: {c.latest or 'unknown'}")
+        print(f"{'':<6} {c.text}")
+        if isinstance(c, updates.RulesVersion):
+            for change in c.changes:
+                print(f"{'':<6} - {change.version}: {change.text}")
+    if unknown := sum(c.state == "unknown" and not (isinstance(c, updates.ScannerVersion) and c.installed is None) for c in checked):
+        print(f"\n{unknown} of {len(checked)} could not be checked.")
+    return EXIT_FINDINGS if any(c.state == "newer" for c in checked) else EXIT_OK
+
+
 def _run_scanners() -> int:
     from app.services.external_scanners import SCANNERS
     for s in SCANNERS:
@@ -835,9 +861,9 @@ def _run(argv: Sequence[str] | None) -> int:
     if args.command == "load":
         return _run_load(args)
     if args.command == "frameworks":
-        return _run_frameworks()
+        return _run_check("frameworks") if args.check else _run_frameworks()
     if args.command == "scanners":
-        return _run_scanners()
+        return _run_check("scanners") if args.check else _run_scanners()
     if args.command == "rules":
         return _run_rules(args)
 

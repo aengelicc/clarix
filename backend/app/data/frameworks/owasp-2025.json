@@ -9,6 +9,7 @@
  "refs": "A\\d\\d:2025",
  "source": "https://owasp.org/Top10/2025/",
  "checked": "2026-12-29",
+ "watch": {"url": "https://top10.owasp.org/", "pattern": "OWASP Top 10:(20\\d\\d)"},
  "upcoming": "",
  "disclaimer": "It does not replace a penetration test.",
  "controls": [
