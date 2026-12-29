@@ -120,9 +120,10 @@ Scans run in the background and are listed under the form, so you can close the 
 1. **Fix plan.** Findings with one cause become one task, worst first, for one framework or all of them. This is free. **Write steps with AI** asks for specific steps. It sends the grouped findings and the lines of code they point at, not whole files, and shows the size of the request first.
 2. **Fix.** Download the plan and work through it yourself or with a coding assistant.
 3. **Rescan.** The **Changes and audit** tab shows what is fixed, still open and new. A rescan repeats the settings of the scan. If they use AI, Clarix first shows the estimated cost, lets you set a spending limit, and offers a free rescan without AI.
-4. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes. Print it to get a PDF.
+4. **Report.** Press **Report** for a PDF or Word file. The first page is for people who decide: the bottom line, how sure the findings are, the most serious ones, and what the scan cannot tell. Then come charts, next steps, controls, the fix plan and the technical details. Critical and high findings are described in full. Choose **All findings** to describe every one, which can take a minute and more than a thousand pages for a large project.
+5. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes.
 
-A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat, also when it says that they are gone. The audit report is evidence of what a scan found. It does not certify compliance.
+A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat, also when it says that they are gone. The reports are evidence of what a scan found. They do not certify compliance.
 
 ### History and the lifetime report
 
@@ -250,7 +251,7 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan. If the scan uses AI, send `confirm_cost: true`, and optionally `max_cost_usd`, or send `without_ai: true` |
 | `GET /api/scans/{id}/rescan` | Whether scanning again uses AI, and what it would cost |
 | `GET /api/scans/{id}/comparison` | Changes since the scan before, or since `?baseline={id}` |
-| `GET /api/scans/{id}/audit-report` | HTML report; takes `baseline` and `framework` |
+| `GET /api/scans/{id}/audit-report` | Report on the scan; `format` is `html`, `pdf` or `docx`, and `detail` is `serious` or `all` (PDF and Word). Also takes `baseline` and `framework` |
 | `GET, POST /api/scans/{id}/false-positives` | Marks for this code; send `file`, `rule_id`, `description` and `reason` to add one, with `line_hash` for one of several lines or `scope: "file"` for the whole file |
 | `GET /api/projects` | Projects, with their open findings |
 | `PATCH, DELETE /api/projects/{id}` | Rename (send `name`), or delete with all scans and history |
@@ -281,6 +282,7 @@ clarix plan before.json --framework hipaa -o plan.md    # add --ai for specific 
 clarix scan ./src --format json -o after.json --baseline before.json
 clarix compare before.json after.json                   # exit code 1 when something is new
 clarix audit after.json --baseline before.json --framework hipaa -o audit.html
+clarix audit after.json --format pdf -o report.pdf            # or docx; --detail all describes every finding
 
 # Keep a history: store each scan, then see what became of every finding
 clarix scan ./src --save --label v2.4
@@ -316,7 +318,7 @@ clarix rules --scanner owasp
 
 A decisions file has the columns `file`, `line`, `rule`, `description`, `decision`, `reason`, `decided_by`, `date`, `owner` and `until`. A decision is `false_positive`, `accepted_risk`, `not_applicable`, `fixed`, `reopened` or `note`. Each row needs a rule or a description, and has to match exactly one finding. The others are listed and not used. The easiest start is `clarix report PROJECT --format csv`, which has the same columns: fill in the rows you decided about.
 
-Word files need one more package: `pip install -e '.[docx]'`. The Docker image has it.
+PDF and Word files need a few more packages: `pip install -e '.[reports]'`. The Docker image has them.
 
 ---
 

@@ -5,7 +5,7 @@ Subcommands:
 - scanners  Show which external scanners are installed.
 - plan    Turn a JSON report into a list of fix tasks, with AI steps if asked.
 - compare Show what was fixed, what is left and what is new between two JSON reports.
-- audit   Write an HTML report for an auditor from a JSON report.
+- audit   Write a report as HTML, PDF or Word from a JSON report.
 - import  Add a saved JSON report to the history of a project.
 - history What became of the findings of a project. Without a project, lists them all.
 - decisions import  Record decisions made elsewhere, from a CSV file.
@@ -142,7 +142,11 @@ def _build_parser() -> argparse.ArgumentParser:
     comparison.add_argument("--format", "-f", choices=("text", "json"), default="text")
     comparison.add_argument("--output", "-o", default=None, help="Write to this file instead of stdout.")
 
-    audit = sub.add_parser("audit", help="Write an HTML report for an auditor from a JSON report.")
+    audit = sub.add_parser("audit", help="Write a report as HTML, PDF or Word from a JSON report.")
+    audit.add_argument("--format", "-f", choices=("html", "pdf", "docx"), default="html",
+                       help="html is for an auditor. pdf and docx start with a page for people who decide. They need --output.")
+    audit.add_argument("--detail", choices=("serious", "all"), default="serious",
+                       help="For pdf and docx: describe the critical and high findings (default), or all of them.")
     audit.add_argument("report", help="JSON report of the latest scan.")
     audit.add_argument("--load-test", default=None, metavar="RESULT", help="JSON result of `clarix load --format json`.")
     audit.add_argument("--baseline", default=None, metavar="REPORT", help="JSON report of an earlier scan.")
@@ -616,9 +620,12 @@ def _run_report(args: argparse.Namespace) -> int:
 
 
 def _run_audit(args: argparse.Namespace) -> int:
-    from app.services.audit_report import build_audit_report
     from app.services.compare import compare
     from app.services.load_test import LoadTestResult
+    from app.services.report_files import write_report
+    if args.format != "html" and not args.output:
+        print("error: a PDF or Word file needs --output FILE.", file=sys.stderr)
+        return EXIT_USAGE
     report = _read_report(args.report)
     baseline = _read_report(args.baseline) if args.baseline else None
     if not report or (args.baseline and not baseline):
@@ -632,14 +639,17 @@ def _run_audit(args: argparse.Namespace) -> int:
                   file=sys.stderr)
             return EXIT_USAGE
     try:
-        page = build_audit_report(
-            report, compare(baseline, report) if baseline else None, args.framework,
+        file = write_report(
+            args.format, report, compare(baseline, report) if baseline else None, args.framework, args.detail,
             hashlib.sha256(Path(args.report).read_bytes()).hexdigest(), load_test,
         )
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
-    _write(page, args.output)
+    if args.output:
+        Path(args.output).write_bytes(file)
+    else:
+        print(file.decode())
     return EXIT_OK
 
 
