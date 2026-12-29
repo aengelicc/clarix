@@ -573,9 +573,12 @@ def add_stored(db: sqlite3.Connection, project_id: str, scan_id: str, report: st
 
 
 def files_to_follow(project_id: str) -> set[str]:
-    """Files with findings that are not fixed. A scan says what became of them."""
+    """Files that ever had a finding. A scan says what became of them.
+
+    Also those where all is fixed: a comparison with an older scan has to know that a file was deleted in between.
+    """
     with database.connect() as db:
-        rows = db.execute("SELECT DISTINCT file FROM findings WHERE project_id = ? AND state != 'fixed'", (project_id,)).fetchall()
+        rows = db.execute("SELECT DISTINCT file FROM findings WHERE project_id = ?", (project_id,)).fetchall()
     return {row["file"] for row in rows}
 
 

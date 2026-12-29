@@ -13,9 +13,10 @@ from datetime import datetime
 from typing import Literal, get_args
 
 from app.core.models import SEVERITY_ORDER, Issue, ProjectReport, ScanCoverage, WebRoute
+from app.services import lifetime
 from app.services.ai_review import describe_models
 from app.services.audit_report import ROUTE_STATUS, SCANNER_STATUS, STATUS, is_quality
-from app.services.compare import ComparedFinding, Comparison, facts, findings
+from app.services.compare import ComparedFinding, Comparison, facts, findings, path_of
 from app.services.fix_plan import build_plan
 from app.services.frameworks import FRAMEWORKS, checklist, get_framework
 from app.services.load_test import LoadTestResult
@@ -274,7 +275,8 @@ def _finding(number: int, group: Sequence[Issue], keys: Sequence[str], new: set[
         about.append(f"found by {', '.join([first.rule_id, *first.also_found_by])}")
     if about:
         extra.append(("References", "; ".join(about)))
-    return Finding(number, first.severity.value, _place(first) if len(group) == 1 else f"{len(group):,} places", tags, text, extra)
+    return Finding(number, first.severity.value, _place(first) if len(group) == 1 else f"{len(group):,} places", tags, text,
+                   [(label, value) for label, value in extra if value])
 
 
 def _folder(issue: Issue) -> str:
@@ -287,10 +289,10 @@ def _folder(issue: Issue) -> str:
 
 class _Report:
     def __init__(self, report: ProjectReport, comparison: Comparison | None, framework: str | None, detail: Detail,
-                 sha256: str, load_test: LoadTestResult | None):
+                 sha256: str, load_test: LoadTestResult | None, project: lifetime.ProjectState | None):
         if not report.coverage:
             raise ValueError("This report was made by a version of Clarix that did not record what it checked. Scan again.")
-        self.report, self.comparison, self.framework = report, comparison, framework
+        self.report, self.comparison, self.framework, self.project = report, comparison, framework, project
         self.coverage: ScanCoverage = report.coverage
         self.detail, self.sha256, self.load_test = detail, sha256, load_test
         self.chosen = get_framework(framework)
@@ -304,7 +306,20 @@ class _Report:
         self.other = sum(not self._wanted(i) and not is_quality(i) for i in every)
         self.accepted = [s for s in self.coverage.suppressed if self._wanted(s.issue)]
         self.unconfirmed = self._pick(comparison.unconfirmed) if comparison else []
+        self.fixed = self._pick(comparison.fixed) if comparison else []
         self.new = {id(f.issue) for f in comparison.new} if comparison else set()
+        # Of the open findings in this scan, those that the project counts.
+        self.counted, self.critical = len(self.open), sum(i.severity.value == "critical" for i in self.open)
+        if project:
+            # The history keeps no advice, so take that from the comparison.
+            advice = {(path_of(f.issue), f.issue.description): f.issue for f in self.unconfirmed}
+            self.unconfirmed = [f.model_copy(update={"issue": advice.get((path_of(f.issue), f.issue.description), f.issue)})
+                                for f in self._pick(project.earlier)]
+            self.fixed = self._pick(project.fixed)
+            self.new = {id(i) for n, i in enumerate(every) if n in project.new}
+            ids = {id(i) for n, i in enumerate(every) if n in project.open}
+            counted = [i for i in self.open if id(i) in ids]
+            self.counted, self.critical = len(counted), sum(i.severity.value == "critical" for i in counted)
         self.serious = [i for i in self.open if i.severity.value in _SERIOUS]
         self.count = Counter(i.severity.value for i in self.open)
         self.secrets = [i for i in [*self.open, *self.elsewhere] if i.weakness == "secret"]
@@ -328,11 +343,12 @@ class _Report:
         ) if x])
         yield Para("Bottom line", "label")
         yield Para(self._bottom_line(), "lead")
-        yield Para(self._certainty())
+        for text in filter(None, (self._certainty(), self._totals())):
+            yield Para(text)
         c = self.coverage
         yield Tiles([
-            Tile(f"{self.count['critical']:,}", "Critical, open", "critical"),
-            Tile(f"{self.count['high']:,}", "High, open", "high"),
+            Tile(f"{self.count['critical']:,}", "Critical, in this scan", "critical"),
+            Tile(f"{self.count['high']:,}", "High, in this scan", "high"),
             Tile(f"{len(self.open):,}", "Open findings in this scan"),
             Tile(f"{100 * c.files_scanned // c.files_found if c.files_found else 0}%", f"Of {_count(c.files_found, 'source file')} checked with rules"),
         ])
@@ -367,18 +383,33 @@ class _Report:
         return f"The scan reported no open findings{about}. That does not prove that there are no problems."
 
     def _certainty(self) -> str:
-        text = ""
         count = Counter(evidence(i) for i in self.serious)
-        if n := count["unconfirmed"]:
-            text = (f"{n:,} of the {len(self.serious):,} critical and high findings {_is(n)} unconfirmed: the AI reported them, and "
-                    "neither a rule, a scanner nor a second AI look supports them yet. Some will turn out to be wrong. ")
+        if not (n := count["unconfirmed"]):
+            return ""
+        return (f"{n:,} of the {len(self.serious):,} critical and high findings {_is(n)} unconfirmed: the AI reported them, and "
+                    "neither a rule, a scanner nor a second AI look supports them yet. Some will turn out to be wrong.")
+
+    def _totals(self) -> str:
+        text = ""
+        n, new = len(self.unconfirmed), sum(id(i) in self.new for i in self.open)
+        if self.project:
+            total = n + self.counted
+            critical = self.critical + sum(f.issue.severity.value == "critical" for f in self.unconfirmed)
+            text += (f"The whole project has {_count(total, 'open finding')}{f' that concern {self.chosen.name}' if self.chosen else ''}, "
+                     f"{critical:,} of them critical: {self.counted:,} from this scan and {n:,} from earlier scans that could not be confirmed as fixed. ")
+            if aside := len(self.open) - self.counted:
+                text += (f"{_count(aside, 'finding')} of this scan {_is(aside)} not in that total, because a person decided about "
+                         f"{'it' if aside == 1 else 'them'} or {'it is' if aside == 1 else 'they are'} the same problem as another. ")
+            every_fix = sum(self._wanted(i) and i.area == "app" for i in self.project.all_fixed)
+            return (text + f"This scan found {new:,} that {_is(new)} new or came back, and showed that {len(self.fixed):,} "
+                    f"{'was' if len(self.fixed) == 1 else 'were'} fixed."
+                    + (f" Over all scans, {every_fix:,} {_is(every_fix)} fixed." if every_fix != len(self.fixed) else ""))
         if self.unconfirmed:
-            n = len(self.unconfirmed)
             text += (f"{'One more finding' if n == 1 else f'Another {n:,} findings'} from earlier could not be confirmed as fixed. "
                      f"{'It still counts' if n == 1 else 'They still count'} as open, which makes {n + len(self.open):,}. ")
         if self.comparison:
-            fixed, new = len(self._pick(self.comparison.fixed)), len(self._pick(self.comparison.new))
-            text += f"Since the scan of {_when(self.comparison.earlier.generated_at)}, {fixed:,} were fixed and {new:,} are new."
+            text += (f"Since the scan of {_when(self.comparison.earlier.generated_at)}, {len(self.fixed):,} were fixed and {new:,} are new. "
+                     "These numbers compare two scans only. The history of a project follows every finding over all its scans, so it can differ.")
         return text.strip()
 
     def _limits(self) -> str:
@@ -409,10 +440,11 @@ class _Report:
             yield by_severity
         if self.comparison:
             # Counted from the open findings, because the comparison can list one that is now part of another as remaining.
-            still_open = len(self.open) - len(self._pick(self.comparison.new))
-            since = [("Fixed", len(self._pick(self.comparison.fixed)), "#2b62ad"), ("New", len(self._pick(self.comparison.new)), "#cf3f2a"),
-                     ("Still open", still_open, "#9aa7b8"), ("Not confirmed as fixed", len(self.unconfirmed), "#ee9558")]
-            yield Picture(f"Since the scan of {_when(self.comparison.earlier.generated_at)}",
+            new = sum(id(i) in self.new for i in self.open)
+            since = [("Fixed", len(self.fixed), "#2b62ad"), ("New or came back" if self.project else "New", new, "#cf3f2a"),
+                     ("Still open", self.counted - new, "#9aa7b8"), ("Not confirmed as fixed", len(self.unconfirmed), "#ee9558")]
+            yield Picture("What this scan changed in the project" if self.project else
+                          f"Since the scan of {_when(self.comparison.earlier.generated_at)}",
                           bars([Part(*x) for x in since], PAGE_WIDTH, 120))
         yield Picture("Controls of each framework, by what the scan shows", self._controls_chart())
         yield Para("\"No findings\" means that every mapped check ran and reported nothing. It does not mean that a control is met.", "note")
@@ -601,14 +633,13 @@ class _Report:
              " ".join(x for x in (s.marked_by, s.marked_at[:10]) if x)) for s in self.accepted], (0.11, 0.25, 0.3, 0.2, 0.14), frozenset({1}))
 
     def _fixed(self) -> Iterator[Block]:
-        fixed = self._pick(self.comparison.fixed) if self.comparison else []
-        if not fixed:
+        if not self.fixed:
             return
         yield Heading("Fixed since the earlier scan")
-        yield Para("The later scan looked for these again and did not find them.", "note")
+        yield Para("The latest scan looked for these again and did not find them.", "note")
         yield Table(("Severity", "Place", "Finding"), [
             (f.issue.severity.value.capitalize(), _place(f.issue), _first_sentence(f.issue.description, 400))
-            for f in sorted(fixed, key=lambda f: _rank(f.issue))], (0.12, 0.38, 0.5), frozenset({1}))
+            for f in sorted(self.fixed, key=lambda f: _rank(f.issue))], (0.12, 0.38, 0.5), frozenset({1}))
 
     def _structure(self) -> Iterator[Block]:
         yield Heading("Speed and structure")
@@ -685,6 +716,10 @@ class _Report:
             ("Not confirmed as fixed", "The later scan did not report it, but could not have shown it or cannot settle it."),
         ], (0.35, 0.65))
         notes = []
+        if self.project:
+            notes.append("The numbers for the whole project follow each finding over all its scans, like the project list and the history in "
+                         "Clarix, at the moment that this report was made. The page with changes in Clarix and the HTML report compare two "
+                         "scans only, so their numbers can differ.")
         if self.other:
             notes.append(f"{_count(self.other, 'other finding')} not mapped to {self.chosen.name if self.chosen else 'a framework'} are not in this report.")
         if self.sha256:
@@ -702,8 +737,12 @@ def _severity_table(rows: Sequence[tuple[str, Sequence[Issue]]]) -> Table:
 
 
 def build_document(report: ProjectReport, comparison: Comparison | None = None, framework: str | None = None,
-                   detail: Detail = "serious", report_sha256: str = "", load_test: LoadTestResult | None = None) -> Document:
-    """The arguments are those of `build_audit_report`. `detail` "serious" describes only the critical and high findings."""
-    r = _Report(report, comparison, framework, detail, report_sha256, load_test)
+                   detail: Detail = "serious", report_sha256: str = "", load_test: LoadTestResult | None = None,
+                   project: lifetime.ProjectState | None = None) -> Document:
+    """The arguments are those of `build_audit_report`. With `project`, the totals are those of the whole project.
+
+    `detail` "serious" describes only the critical and high findings.
+    """
+    r = _Report(report, comparison, framework, detail, report_sha256, load_test, project)
     return Document(f"Code assessment report: {report.repo_name}", report.repo_name, facts(report).generated_at[:10],
                     [*r.first_page(), *r.decision_page(), *r.technical()])

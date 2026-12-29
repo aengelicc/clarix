@@ -198,6 +198,20 @@ def test_links_from_the_first_page_lead_to_the_finding():
     assert all(described[r.number] in (r.place, "39 places") for r in risks.items)
 
 
+def test_word_tables_have_a_width_and_fonts_that_every_computer_has():
+    # Quick Look on a Mac makes a table without a width too narrow, and shows a serif font for one that it does not have.
+    file = write_report("docx", _everything())
+    word = read_word(BytesIO(file))
+    for table in word.element.body.iter(qn("w:tbl")):
+        width = table.tblPr.find(qn("w:tblW"))
+        assert width.get(qn("w:type")) == "dxa"
+        assert int(width.get(qn("w:w"))) == pytest.approx(rc.PAGE_WIDTH * 20, abs=5)
+        assert sum(int(c.get(qn("w:w"))) for c in table.tblGrid) == pytest.approx(rc.PAGE_WIDTH * 20, abs=5)
+    defaults = next(word.styles.element.iter(qn("w:rPrDefault")))
+    used = [*defaults.iter(qn("w:rFonts")), *word.element.body.iter(qn("w:rFonts")), word.styles["Normal"].element.rPr.rFonts]
+    assert {f.get(qn(f"w:{kind}")) for f in used for kind in ("ascii", "hAnsi", "eastAsia", "cs")} == {"Arial", "Courier New"}
+
+
 def test_the_command_line_writes_pdf_and_word(tmp_path, capsys):
     source = tmp_path / "scan.json"
     source.write_text(_report(_rule()).model_dump_json(), encoding="utf-8")
