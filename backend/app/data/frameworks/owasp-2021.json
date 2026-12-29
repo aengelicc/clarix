@@ -1,0 +1,211 @@
+{
+ "id": "owasp-2021",
+ "family": "owasp",
+ "edition": "2021",
+ "current": false,
+ "name": "OWASP Top 10:2021",
+ "label": "OWASP Top 10 (2021)",
+ "about": "The edition before 2025, for contracts that name it",
+ "refs": "A\\d\\d:2021",
+ "source": "https://owasp.org/Top10/2021/",
+ "checked": "2026-12-29",
+ "upcoming": "",
+ "disclaimer": "It does not replace a penetration test. A newer edition is available.",
+ "controls": [
+  {
+   "section": "A01:2021",
+   "title": "Broken Access Control",
+   "description": "Restrictions on what authenticated users are allowed to do are often not properly enforced.",
+   "match": "A01:2021"
+  },
+  {
+   "section": "A02:2021",
+   "title": "Cryptographic Failures",
+   "description": "Failures related to cryptography that lead to exposure of sensitive data.",
+   "match": "A02:2021"
+  },
+  {
+   "section": "A03:2021",
+   "title": "Injection",
+   "description": "Application is vulnerable when user-supplied data is not validated, filtered, or sanitised.",
+   "match": "A03:2021"
+  },
+  {
+   "section": "A04:2021",
+   "title": "Insecure Design",
+   "description": "Missing or weak protections in the design itself.",
+   "match": "A04:2021",
+   "not_checked": "A04 is about the design, which the rules cannot judge. The AI review can report design problems, but they are not counted here."
+  },
+  {
+   "section": "A05:2021",
+   "title": "Security Misconfiguration",
+   "description": "Missing appropriate security hardening, improperly configured permissions, default accounts, verbose errors.",
+   "match": "A05:2021"
+  },
+  {
+   "section": "A06:2021",
+   "title": "Vulnerable and Outdated Components",
+   "description": "Dependencies with known vulnerabilities. Checked by OSV-Scanner.",
+   "match": "A06:2021"
+  },
+  {
+   "section": "A07:2021",
+   "title": "Identification and Authentication Failures",
+   "description": "Confirmation of the user's identity, authentication, and session management is critical.",
+   "match": "A07:2021"
+  },
+  {
+   "section": "A08:2021",
+   "title": "Software and Data Integrity Failures",
+   "description": "Code and infrastructure that do not protect against integrity violations, e.g., insecure deserialisation, CI/CD without integrity checks.",
+   "match": "A08:2021"
+  },
+  {
+   "section": "A09:2021",
+   "title": "Security Logging and Monitoring Failures",
+   "description": "Insufficient logging and monitoring impedes detection of breaches and incident response.",
+   "match": "A09:2021"
+  },
+  {
+   "section": "A10:2021",
+   "title": "Server-Side Request Forgery",
+   "description": "SSRF flaws occur when fetching a remote resource without validating the user-supplied URL.",
+   "match": "A10:2021"
+  }
+ ],
+ "findings": {
+  "secret": [
+   "A07:2021 — Identification and Authentication Failures"
+  ],
+  "secret-in-log": [
+   "A09:2021 — Security Logging and Monitoring Failures"
+  ],
+  "default-credential": [
+   "A05:2021 — Security Misconfiguration"
+  ],
+  "sql-injection": [
+   "A03:2021 — Injection"
+  ],
+  "nosql-injection": [
+   "A03:2021 — Injection"
+  ],
+  "command-injection": [
+   "A03:2021 — Injection"
+  ],
+  "code-injection": [
+   "A03:2021 — Injection"
+  ],
+  "deserialization": [
+   "A08:2021 — Software and Data Integrity Failures"
+  ],
+  "xss": [
+   "A03:2021 — Injection"
+  ],
+  "xxe": [
+   "A05:2021 — Security Misconfiguration"
+  ],
+  "path-traversal": [
+   "A01:2021 — Broken Access Control"
+  ],
+  "ssrf": [
+   "A10:2021 — Server-Side Request Forgery"
+  ],
+  "open-redirect": [
+   "A01:2021 — Broken Access Control"
+  ],
+  "csrf": [
+   "A01:2021 — Broken Access Control"
+  ],
+  "tls-verification": [
+   "A07:2021 — Identification and Authentication Failures"
+  ],
+  "cleartext": [
+   "A02:2021 — Cryptographic Failures"
+  ],
+  "weak-crypto": [
+   "A02:2021 — Cryptographic Failures"
+  ],
+  "weak-random": [
+   "A02:2021 — Cryptographic Failures"
+  ],
+  "debug-mode": [
+   "A05:2021 — Security Misconfiguration"
+  ],
+  "cors": [
+   "A05:2021 — Security Misconfiguration"
+  ],
+  "insecure-cookie": [
+   "A05:2021 — Security Misconfiguration"
+  ],
+  "idor": [
+   "A01:2021 — Broken Access Control"
+  ],
+  "missing-access-check": [
+   "A01:2021 — Broken Access Control"
+  ],
+  "swallowed-exception": [
+   "A09:2021 — Security Logging and Monitoring Failures"
+  ],
+  "missing-audit-log": [
+   "A09:2021 — Security Logging and Monitoring Failures"
+  ],
+  "auth-bypass": [
+   "A01:2021 — Broken Access Control"
+  ],
+  "vulnerable-dependency": [
+   "A06:2021 — Vulnerable and Outdated Components"
+  ],
+  "infrastructure": [
+   "A05:2021 — Security Misconfiguration"
+  ],
+  "owasp-003": [
+   "A01:2021 — Broken Access Control"
+  ],
+  "owasp-006": [
+   "A02:2021 — Cryptographic Failures"
+  ],
+  "owasp-011": [
+   "A03:2021 — Injection"
+  ],
+  "owasp-012": [
+   "A03:2021 — Injection"
+  ],
+  "owasp-015": [
+   "A05:2021 — Security Misconfiguration"
+  ],
+  "owasp-018": [
+   "A07:2021 — Identification and Authentication Failures"
+  ],
+  "owasp-021": [
+   "A08:2021 — Software and Data Integrity Failures"
+  ],
+  "owasp-022": [
+   "A08:2021 — Software and Data Integrity Failures"
+  ],
+  "owasp-026": [
+   "A10:2021 — Server-Side Request Forgery"
+  ],
+  "model-output-code": [
+   "A03:2021 — Injection"
+  ],
+  "model-output-shell": [
+   "A03:2021 — Injection"
+  ],
+  "model-output-sql": [
+   "A03:2021 — Injection"
+  ],
+  "model-output-html": [
+   "A03:2021 — Injection"
+  ],
+  "secret-in-prompt": [
+   "A07:2021 — Identification and Authentication Failures"
+  ],
+  "unpinned-model": [
+   "A08:2021 — Software and Data Integrity Failures"
+  ],
+  "model-code-trusted": [
+   "A08:2021 — Software and Data Integrity Failures"
+  ]
+ }
+}

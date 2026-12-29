@@ -56,7 +56,7 @@ function Task({ task }) {
   );
 }
 
-export default function FixPlan({ scanId, config, framework: initial }) {
+export default function FixPlan({ scanId, config, checklists, framework: initial }) {
   const [framework, setFramework] = useState(initial);
   const [plan, setPlan] = useState(null);
   const [working, setWorking] = useState(false);
@@ -108,7 +108,7 @@ export default function FixPlan({ scanId, config, framework: initial }) {
     <div className="space-y-4">
       <div className="card space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <FrameworkSelect value={framework} onChange={setFramework} disabled={working} />
+          <FrameworkSelect checklists={checklists} value={framework} onChange={setFramework} disabled={working} />
           <div className="flex gap-2">
             {plan?.tasks.length > 0 && (planned === 0 || plan.ai.error) && (
               <button type="button" onClick={askAI} disabled={working} className="btn-primary text-sm">

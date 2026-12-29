@@ -44,6 +44,9 @@ function ComplianceBadge({ complianceRef }) {
   } else if (upper.includes('GDPR')) {
     cls = 'bg-purple-100 text-purple-700 border-purple-200';
     label = complianceRef.split('—')[0].trim();
+  } else if (/^(LLM|ASI)\d/.test(upper)) {
+    cls = 'bg-cyan-100 text-cyan-700 border-cyan-200';
+    label = complianceRef.split('—')[0].trim();
   } else if (upper.includes('SOC')) {
     cls = 'bg-indigo-100 text-indigo-700 border-indigo-200';
     label = complianceRef.split('—')[0].trim();

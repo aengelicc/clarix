@@ -120,11 +120,11 @@ def test_long_chains_and_broken_files_do_not_stop_the_map(tmp_path):
     assert result["map"]["links"] == 1499
 
 
-def _scan(root, *names, llm=None, mode="static", project=None):
+def _scan(root, *names, llm=None, mode="static", project=None, frameworks=None):
     found = discover_files(str(root), max_file_size_kb=5120)
     chosen = [s for s in SCANNERS if s.id in names]
     return CodeAnalyzer(
-        llm, scanners=chosen, scanner_options={"max_file_size_kb": 1000, "timeout": 60}, project=project,
+        llm, scanners=chosen, scanner_options={"max_file_size_kb": 1000, "timeout": 60}, project=project, frameworks=frameworks,
     ).analyze_repo(str(root), found.files, "repo", "local", mode=mode, discovery=found)
 
 

@@ -1,0 +1,153 @@
+{
+ "id": "cis-8.1",
+ "family": "cis",
+ "edition": "8.1",
+ "current": true,
+ "name": "CIS Controls v8.1",
+ "label": "CIS Controls",
+ "about": "System hardening",
+ "refs": "CIS v8(\\.1)? ",
+ "source": "https://www.cisecurity.org/controls/v8-1",
+ "checked": "2026-12-29",
+ "upcoming": "",
+ "disclaimer": "It covers only the controls that show in code and configuration.",
+ "controls": [
+  {
+   "section": "3.x",
+   "title": "Data Protection",
+   "description": "Encrypt sensitive data at rest and in transit.",
+   "match": "CIS v8.1 3"
+  },
+  {
+   "section": "4.x",
+   "title": "Secure Configuration",
+   "description": "Establish and maintain a secure configuration process for enterprise assets and software.",
+   "match": "CIS v8.1 4"
+  },
+  {
+   "section": "5.x",
+   "title": "Account Management",
+   "description": "Use processes and tools to assign and manage authorisation to credentials for user accounts.",
+   "match": "CIS v8.1 5"
+  },
+  {
+   "section": "6.x",
+   "title": "Access Control Management",
+   "description": "Use processes and tools to create, assign, manage, and revoke access credentials and privileges.",
+   "match": "CIS v8.1 6"
+  },
+  {
+   "section": "8.x",
+   "title": "Audit Log Management",
+   "description": "Collect, alert, review, and retain audit logs of events that could help detect, understand, or recover from an attack.",
+   "match": "CIS v8.1 8"
+  },
+  {
+   "section": "16.x",
+   "title": "Application Software Security",
+   "description": "Manage the security life cycle of in-house developed, hosted, or acquired software to prevent, detect, and remediate security weaknesses.",
+   "match": "CIS v8.1 16"
+  }
+ ],
+ "findings": {
+  "secret": [
+   "CIS v8.1 16.12 (IG3)"
+  ],
+  "secret-in-log": [
+   "CIS v8.1 16.12 (IG3)"
+  ],
+  "default-credential": [
+   "CIS v8.1 4.7 (IG1)"
+  ],
+  "sql-injection": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "nosql-injection": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "command-injection": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "code-injection": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "deserialization": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "xss": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "xxe": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "path-traversal": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "ssrf": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "open-redirect": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "csrf": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "tls-verification": [
+   "CIS v8.1 3.10 (IG2)"
+  ],
+  "cleartext": [
+   "CIS v8.1 3.10 (IG2)"
+  ],
+  "weak-crypto": [
+   "CIS v8.1 16.11 (IG2)"
+  ],
+  "weak-random": [
+   "CIS v8.1 16.11 (IG2)"
+  ],
+  "debug-mode": [
+   "CIS v8.1 4.1 (IG1)"
+  ],
+  "cors": [
+   "CIS v8.1 4.1 (IG1)"
+  ],
+  "insecure-cookie": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "idor": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "missing-access-check": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "missing-audit-log": [
+   "CIS v8.1 8.5 (IG2)"
+  ],
+  "auth-bypass": [
+   "CIS v8.1 6.8 (IG3)"
+  ],
+  "vulnerable-dependency": [
+   "CIS v8.1 16.5 (IG2)"
+  ],
+  "infrastructure": [
+   "CIS v8.1 4.1 (IG1)"
+  ],
+  "model-output-code": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "model-output-shell": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "model-output-sql": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "model-output-html": [
+   "CIS v8.1 16.10 (IG2)"
+  ],
+  "secret-in-prompt": [
+   "CIS v8.1 16.12 (IG3)"
+  ]
+ },
+ "replaces": {
+  "CIS v8 ": "CIS v8.1 "
+ }
+}

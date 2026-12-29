@@ -1,0 +1,135 @@
+{
+ "id": "gdpr-2016",
+ "family": "gdpr",
+ "edition": "2016",
+ "current": true,
+ "name": "GDPR",
+ "label": "GDPR",
+ "about": "EU data protection",
+ "refs": "GDPR",
+ "source": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+ "checked": "2026-12-29",
+ "upcoming": "The EU's Digital Omnibus would change parts of the GDPR. It is a proposal and not in force.",
+ "disclaimer": "It covers technical measures only and is not legal advice.",
+ "controls": [
+  {
+   "section": "Art. 5",
+   "title": "Principles of Processing",
+   "description": "Personal data must be processed lawfully, minimized, accurate, time-limited, secure, and with accountability.",
+   "match": "GDPR Art. 5"
+  },
+  {
+   "section": "Art. 5(1)(e)",
+   "title": "Storage Limitation",
+   "description": "Personal data must be kept no longer than necessary and deleted or anonymized when the purpose expires.",
+   "match": "GDPR Art. 5(1)(e)"
+  },
+  {
+   "section": "Art. 7",
+   "title": "Conditions for Consent",
+   "description": "Consent must be freely given, specific, informed, and unambiguous. Pre-ticked boxes and bundled consent are invalid.",
+   "match": "GDPR Art. 7"
+  },
+  {
+   "section": "Art. 17",
+   "title": "Right to Erasure",
+   "description": "Personal data can be deleted when the person asks for it.",
+   "match": "GDPR Art. 17"
+  },
+  {
+   "section": "Art. 28",
+   "title": "Processors",
+   "description": "Personal data goes only to processors under a contract with sufficient guarantees.",
+   "match": "GDPR Art. 28"
+  },
+  {
+   "section": "Art. 32",
+   "title": "Security of Processing",
+   "description": "Implement pseudonymization, encryption, resilience, and regular security testing appropriate to the risk.",
+   "match": "GDPR Art. 32"
+  },
+  {
+   "section": "Art. 44",
+   "title": "International Data Transfers",
+   "description": "Personal data transfers outside the EEA require adequate safeguards: SCCs, BCRs, or adequacy decisions.",
+   "match": "GDPR Art. 44"
+  }
+ ],
+ "findings": {
+  "secret": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "secret-in-log": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "default-credential": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "sql-injection": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "nosql-injection": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "command-injection": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "code-injection": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "deserialization": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "xss": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "xxe": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "path-traversal": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "ssrf": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "tls-verification": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "cleartext": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "weak-crypto": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "idor": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "missing-access-check": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "auth-bypass": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "vulnerable-dependency": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "infrastructure": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "model-output-code": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "model-output-shell": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "model-output-sql": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "model-output-html": [
+   "GDPR Art. 32 — Security of Processing"
+  ],
+  "secret-in-prompt": [
+   "GDPR Art. 32 — Security of Processing"
+  ]
+ }
+}

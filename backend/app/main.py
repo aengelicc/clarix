@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from app.api.analysis import router as analysis_router
 from app.api.browse import router as browse_router
 from app.api.fp_marks import router as fp_marks_router
+from app.api.frameworks import router as frameworks_router
 from app.api.projects import router as projects_router
 from app.api.rules import router as rules_router
 from app.api.scans import router as scans_router
@@ -50,6 +51,7 @@ app.include_router(analysis_router, prefix="/api", tags=["analysis"], dependenci
 app.include_router(scans_router, prefix="/api", tags=["scans"], dependencies=_auth_dep)
 app.include_router(projects_router, prefix="/api", tags=["projects"], dependencies=_auth_dep)
 app.include_router(browse_router, prefix="/api", tags=["browse"], dependencies=_auth_dep)
+app.include_router(frameworks_router, prefix="/api", tags=["frameworks"], dependencies=_auth_dep)
 app.include_router(rules_router, prefix="/api", tags=["rules"], dependencies=_auth_dep)
 app.include_router(fp_marks_router, prefix="/api", tags=["fp-marks"], dependencies=_auth_dep)
 

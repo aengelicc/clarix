@@ -5,7 +5,7 @@ import { downloadBlob } from '../lib/download';
 import FrameworkSelect from './FrameworkSelect';
 
 // A PDF or Word report: one page for people who decide, then the technical details.
-export default function ReportDownload({ scanId, filename, framework: initial, onClose }) {
+export default function ReportDownload({ scanId, filename, checklists, framework: initial, onClose }) {
   const [format, setFormat] = useState('pdf');
   const [detail, setDetail] = useState('serious');
   const [framework, setFramework] = useState(initial);
@@ -46,7 +46,7 @@ export default function ReportDownload({ scanId, filename, framework: initial, o
             <option value="all">All findings</option>
           </select>
         </label>
-        <FrameworkSelect value={framework} onChange={setFramework} disabled={working} />
+        <FrameworkSelect checklists={checklists} value={framework} onChange={setFramework} disabled={working} />
         <button type="submit" disabled={working} className="btn-primary text-sm">
           <Download size={16} /> {working ? 'Writing the report...' : 'Download'}
         </button>

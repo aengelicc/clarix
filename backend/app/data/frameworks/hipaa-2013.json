@@ -1,0 +1,156 @@
+{
+ "id": "hipaa-2013",
+ "family": "hipaa",
+ "edition": "2013",
+ "current": true,
+ "name": "HIPAA Security Rule",
+ "label": "HIPAA",
+ "about": "Health data safeguards (45 CFR 164, subpart C)",
+ "refs": "§164",
+ "source": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C",
+ "checked": "2026-12-29",
+ "upcoming": "A stricter rule was proposed on 2025-01-06. It is not final. The government's agenda says July 2027, which is not binding.",
+ "disclaimer": "It does not replace the risk analysis that the Security Rule requires.",
+ "controls": [
+  {
+   "section": "§164.308(a)(1)",
+   "title": "Administrative Safeguards — Security Management Process",
+   "description": "Risk analysis, risk management, sanction policy, and information system activity review.",
+   "match": "§164.308(a)(1)"
+  },
+  {
+   "section": "§164.308(a)(6)",
+   "title": "Administrative Safeguards — Security Incident Procedures",
+   "description": "Identify, respond to and document security incidents.",
+   "match": "§164.308(a)(6)"
+  },
+  {
+   "section": "§164.308(a)(7)",
+   "title": "Administrative Safeguards — Contingency Plan",
+   "description": "Data backup, disaster recovery and emergency operation.",
+   "match": "§164.308(a)(7)"
+  },
+  {
+   "section": "§164.312(a)(1)",
+   "title": "Technical Safeguards — Access Control",
+   "description": "Unique user identification, emergency access, and access only for those who were granted it.",
+   "match": "§164.312(a)(1)"
+  },
+  {
+   "section": "§164.312(a)(2)(iv)",
+   "title": "Technical Safeguards — Encryption at Rest",
+   "description": "A mechanism to encrypt and decrypt stored ePHI.",
+   "match": "§164.312(a)(2)(iv)"
+  },
+  {
+   "section": "§164.312(b)",
+   "title": "Technical Safeguards — Audit Controls",
+   "description": "Mechanisms to record and examine activity in systems that contain ePHI.",
+   "match": "§164.312(b)"
+  },
+  {
+   "section": "§164.312(c)(1)",
+   "title": "Technical Safeguards — Integrity",
+   "description": "Policies and procedures to protect ePHI from improper alteration or destruction.",
+   "match": "§164.312(c)(1)"
+  },
+  {
+   "section": "§164.312(d)",
+   "title": "Technical Safeguards — Person Authentication",
+   "description": "Verify the identity of persons seeking access to ePHI.",
+   "match": "§164.312(d)"
+  },
+  {
+   "section": "§164.312(e)(1)",
+   "title": "Technical Safeguards — Transmission Security",
+   "description": "Guard against unauthorized access to ePHI transmitted over electronic networks.",
+   "match": "§164.312(e)(1)"
+  }
+ ],
+ "findings": {
+  "secret": [
+   "§164.308(a)(1) — Security Management Process"
+  ],
+  "secret-in-log": [
+   "§164.308(a)(1) — Security Management Process"
+  ],
+  "default-credential": [
+   "§164.312(d) — Person Authentication"
+  ],
+  "sql-injection": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "nosql-injection": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "command-injection": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "code-injection": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "deserialization": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "xss": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "xxe": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "path-traversal": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "ssrf": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "tls-verification": [
+   "§164.312(e)(1) — Transmission Security"
+  ],
+  "cleartext": [
+   "§164.312(e)(1) — Transmission Security"
+  ],
+  "debug-mode": [
+   "§164.308(a)(1) — Security Management Process"
+  ],
+  "cors": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "insecure-cookie": [
+   "§164.312(e)(1) — Transmission Security"
+  ],
+  "idor": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "missing-access-check": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "missing-audit-log": [
+   "§164.312(b) — Audit Controls"
+  ],
+  "auth-bypass": [
+   "§164.312(d) — Person Authentication"
+  ],
+  "vulnerable-dependency": [
+   "§164.308(a)(1) — Security Management Process"
+  ],
+  "infrastructure": [
+   "§164.308(a)(1) — Security Management Process"
+  ],
+  "model-output-code": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "model-output-shell": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "model-output-sql": [
+   "§164.312(a)(1) — Access Control"
+  ],
+  "model-output-html": [
+   "§164.312(c)(1) — Integrity"
+  ],
+  "secret-in-prompt": [
+   "§164.308(a)(1) — Security Management Process"
+  ]
+ }
+}

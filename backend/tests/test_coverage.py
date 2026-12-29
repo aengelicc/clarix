@@ -7,7 +7,6 @@ from app.services.analyzer import CodeAnalyzer
 from app.services.file_utils import discover_files
 from app.services.sarif import all_issues, build_sarif
 
-CHECKLISTS = ("hipaa", "pci", "gdpr", "soc2", "owasp", "cis")
 KEY = 'KEY = "AKIATESTTESTTEST1234"\n'
 
 
@@ -45,7 +44,7 @@ def _scan(root, llm=None, mode="static", max_file_size_kb=5120, max_files=None, 
 
 
 def _statuses(report):
-    return {item.status for name in CHECKLISTS for item in getattr(report, f"{name}_checklist")}
+    return {item.status for c in report.checklists for item in c.items}
 
 
 def _write(root, n, text="x = 1\n"):

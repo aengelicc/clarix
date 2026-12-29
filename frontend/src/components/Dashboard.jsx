@@ -29,6 +29,7 @@ import AIReview from './AIReview';
 import CoverageNotice, { ScannerList } from './CoverageNotice';
 import { apiFetch, errorMessage, requestJson } from '../lib/api';
 import { downloadBlob } from '../lib/download';
+import { checklistsOf } from '../lib/frameworks';
 import { allIssues, generateMarkdown } from '../lib/markdown';
 import { useMarks } from '../hooks/useMarks';
 import Architecture from './Architecture';
@@ -75,6 +76,7 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
   );
   // The framework picked for the scan is the first one shown. With several, plans and audits start with all of them.
   const chosen = report.metadata?.frameworks || [];
+  const checklists = checklistsOf(report);
   const framework = chosen.length === 1 ? chosen[0] : '';
 
   const inApp = allIssues(report).filter((i) => (i.area || 'app') === 'app');
@@ -168,7 +170,7 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
       </div>
 
       {choosingReport && (
-        <ReportDownload scanId={scanId} filename={filename} framework={framework} onClose={() => setChoosingReport(false)} />
+        <ReportDownload scanId={scanId} filename={filename} checklists={checklists} framework={framework} onClose={() => setChoosingReport(false)} />
       )}
       {rescanError && <p role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{rescanError}</p>}
       {rescanEstimate && onRescan && (
@@ -227,10 +229,10 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
       <div className="min-h-[400px]">
         <TabErrorBoundary key={activeTab}>
           {activeTab === 'overview' && <ProjectOverview report={report} />}
-          {activeTab === 'plan' && <FixPlan scanId={scanId} config={config} framework={framework} />}
+          {activeTab === 'plan' && <FixPlan scanId={scanId} config={config} checklists={checklists} framework={framework} />}
           {activeTab === 'changes' && (
             <div className="space-y-4">
-              <Changes scanId={scanId} scans={scans} framework={framework} />
+              <Changes scanId={scanId} scans={scans} checklists={checklists} framework={framework} />
               <MarkList marks={marks} />
             </div>
           )}

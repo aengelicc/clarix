@@ -39,6 +39,7 @@ from app.services.codemap import JS_SUFFIXES
 from app.services.compare import Matcher, kind_of, path_of, similar_ai_finding
 from app.services.file_utils import estimate_tokens
 from app.services.llm import AIReplyError, LLMClient
+from app.services.weaknesses import HOLDS_SECRET
 
 _MAX_FAILURES = 5  # in a row, then the service has a problem
 _BLOCK_LINES = 160  # longer functions are cut into pieces of this size
@@ -579,7 +580,7 @@ Return ONLY a JSON object in this exact format, with one entry for each finding:
 def needs_second_look(issue: Issue) -> bool:
     """Serious findings that code can settle. A secret, a package version or a server setting is not one of them."""
     return (issue.severity in (Severity.CRITICAL, Severity.HIGH) and issue.area == "app"
-            and issue.weakness not in ("secret", "vulnerable-dependency", "infrastructure"))
+            and issue.weakness not in (*HOLDS_SECRET, "vulnerable-dependency", "infrastructure"))
 
 
 def _around(code: Code, issue: Issue) -> list[Block]:

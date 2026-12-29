@@ -19,7 +19,7 @@ from app.core.models import SEVERITY_ORDER, Issue, ProjectReport, Severity
 from app.services.analyzer import describe_ai_error
 from app.services.compare import findings
 from app.services.file_utils import estimate_tokens
-from app.services.frameworks import get_framework
+from app.services.frameworks import get_framework, in_report
 from app.services.llm import LLMClient, plan_prompt
 from app.services.weaknesses import TITLES
 
@@ -64,6 +64,7 @@ class FixPlan(BaseModel):
     repo_name: str
     commit: str | None = None
     framework: str | None = None
+    framework_name: str = ""  # with its edition
     findings: int
     findings_outside_framework: int = 0
     findings_elsewhere: int = 0  # in tests and documentation
@@ -111,10 +112,10 @@ def _title(issues: list[Issue]) -> str:
 
 def build_plan(report: ProjectReport, framework: str | None = None) -> FixPlan:
     """Group the findings into tasks with Clarix's built-in advice. Needs no AI."""
-    chosen = get_framework(framework)
+    chosen = in_report(report, framework)
     reported = findings(report)
     every = [i for i in reported if i.area == "app"]
-    wanted = [i for i in every if chosen.refs(i)] if chosen else every
+    wanted = [i for i in every if chosen.refs_of(i)] if chosen else every
     groups: dict[tuple, list[Issue]] = defaultdict(list)
     for issue in wanted:
         groups[_group_key(issue)].append(issue)
@@ -128,7 +129,7 @@ def build_plan(report: ProjectReport, framework: str | None = None) -> FixPlan:
         issues.sort(key=lambda i: (-SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
         structure = issues[0].design
         advice = structure.steps if structure and structure.steps else list(dict.fromkeys(i.recommendation for i in issues if i.recommendation))
-        refs = dict.fromkeys(r for i in issues for r in (chosen.refs(i) if chosen else i.compliance_refs))
+        refs = dict.fromkeys(r for i in issues for r in (chosen.refs_of(i) if chosen else i.compliance_refs))
         tasks.append(FixTask(
             id=f"T{n}", title=_title(issues), severity=issues[0].severity, findings=len(issues),
             locations=[Location(file=i.file, line=i.line, description=i.description) for i in issues],
@@ -141,7 +142,7 @@ def build_plan(report: ProjectReport, framework: str | None = None) -> FixPlan:
     plan = FixPlan(
         created_at=datetime.now(UTC).isoformat(timespec="seconds"), report_generated_at=report.generated_at,
         repo_name=report.repo_name, commit=report.metadata.get("commit"),
-        framework=framework.lower() if framework else None,
+        framework=framework.lower() if framework else None, framework_name=chosen.name if chosen else "",
         findings=len(wanted), findings_outside_framework=len(every) - len(wanted),
         findings_elsewhere=len(reported) - len(every), tasks=tasks,
     )
@@ -154,8 +155,7 @@ def build_plan(report: ProjectReport, framework: str | None = None) -> FixPlan:
 
 
 def _focus(plan: FixPlan) -> list[str] | None:
-    chosen = get_framework(plan.framework)
-    return [chosen.name] if chosen else None
+    return [plan.framework_name] if plan.framework_name else None
 
 
 def _describe(task: FixTask, snippets: dict[tuple, str]) -> str:
@@ -254,12 +254,13 @@ def add_ai_steps(plan: FixPlan, report: ProjectReport, llm: LLMClient,
 
 def plan_markdown(plan: FixPlan) -> str:
     """The plan as text, for people and for coding assistants."""
-    chosen = get_framework(plan.framework)
+    older = get_framework(plan.framework)  # a plan that was saved without the name
+    scope = plan.framework_name or (older.label if older else "all findings")
     lines = [f"# Fix plan for {plan.repo_name}", ""]
     if plan.commit:
         lines.append(f"Commit: `{plan.commit}`  ")
     lines += [f"Scanned: {plan.report_generated_at}  ",
-              f"Scope: {chosen.name if chosen else 'all findings'}  ",
+              f"Scope: {scope}  ",
               f"{plan.findings} findings in {len(plan.tasks)} tasks, worst first", ""]
     if plan.findings_outside_framework:
         lines += [f"{plan.findings_outside_framework} other findings are not mapped to this framework "

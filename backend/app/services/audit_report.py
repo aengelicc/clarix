@@ -20,7 +20,7 @@ from app.core.models import (
 )
 from app.services.ai_review import describe_models
 from app.services.compare import ComparedFinding, Comparison, facts, findings
-from app.services.frameworks import FRAMEWORKS, checklist, get_framework
+from app.services.frameworks import Framework, checklist, in_report, reported
 from app.services.load_test import LoadTestResult
 from app.services.sarif import CLARIX_VERSION
 
@@ -69,15 +69,15 @@ def _severity(issue: Issue) -> str:
     return f'<span class="{issue.severity.value}">{issue.severity.value.capitalize()}</span>'
 
 
-def _refs(issue: Issue, keys: Sequence[str]) -> str:
-    return "<br>".join(escape(r) for key in keys for r in FRAMEWORKS[key].refs(issue))
+def _refs(issue: Issue, frameworks: Sequence[Framework]) -> str:
+    return "<br>".join(escape(r) for f in frameworks for r in f.refs_of(issue))
 
 
 def _finder(issue: Issue) -> str:
     return escape(", ".join([issue.rule_id or "AI review", *issue.also_found_by]))
 
 
-def _finding_table(items: Sequence[ComparedFinding], keys: Sequence[str], with_fix: bool) -> str:
+def _finding_table(items: Sequence[ComparedFinding], frameworks: Sequence[Framework], with_fix: bool) -> str:
     if not items:
         return "<p>None.</p>"
     rows = []
@@ -92,7 +92,7 @@ def _finding_table(items: Sequence[ComparedFinding], keys: Sequence[str], with_f
             text += f"<br><em>{escape(item.reason)}</em>"
         if with_fix:
             text += f"<br>Fix: {escape(i.recommendation)}"
-        rows.append((_severity(i), _place(i), text, _refs(i, keys), f"{_finder(i)}<br>{escape(i.cwe or '')}"))
+        rows.append((_severity(i), _place(i), text, _refs(i, frameworks), f"{_finder(i)}<br>{escape(i.cwe or '')}"))
     return _table(("Severity", "Place", "Finding", "Controls", "Found by"), rows)
 
 
@@ -198,14 +198,14 @@ def _gaps(coverage: ScanCoverage, comparison: Comparison | None) -> list[str]:
 def build_audit_report(report: ProjectReport, comparison: Comparison | None = None, framework: str | None = None,
                        report_sha256: str = "", load_test: LoadTestResult | None = None) -> str:
     """`report_sha256` is the hash of the JSON report as saved, so that the two files can be tied together."""
-    chosen = get_framework(framework)
+    chosen = in_report(report, framework)
     coverage = report.coverage
     if not coverage:
         raise ValueError("This report was made by a version of Clarix that did not record what it checked. Scan again.")
-    keys = [framework.lower()] if framework else list(FRAMEWORKS)
+    frameworks = reported(report, framework)
 
     def wanted(issue: Issue) -> bool:
-        return bool(chosen.refs(issue)) if chosen else not is_quality(issue)
+        return bool(chosen.refs_of(issue)) if chosen else not is_quality(issue)
 
     def in_app(issue: Issue) -> bool:
         return issue.area == "app"
@@ -259,7 +259,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     out.append("<div class='box'><strong>What this report can show.</strong> An automated scan can find problems. It "
                "cannot prove that there are none, or that a control is met. \"No findings\" means that every mapped "
                "check ran on every source file and reported nothing. "
-               + " ".join(escape(FRAMEWORKS[k].disclaimer) for k in keys if chosen) + "</div>")
+               + (escape(chosen.disclaimer) if chosen else "") + "</div>")
 
     # --- scope
     out.append("<h2>2. What was scanned</h2>")
@@ -293,11 +293,13 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
 
     # --- controls
     out.append("<h2>4. Controls</h2>")
-    for key in keys:
-        out.append(f"<h3>{escape(FRAMEWORKS[key].name)}</h3>")
+    for used in (checklist(report, f) for f in frameworks):
+        out.append(f"<h3>{escape(used.name)}</h3>")
+        if used.upcoming:
+            out.append(f"<p class='note'>{escape(used.upcoming)}</p>")
         out.append(_table(("Control", "Title", "Result", "Findings", "Worst"), [
-            (escape(c.section), escape(c.title), STATUS.get(c.status, "Not checked"), str(c.findings_count),
-             escape((c.worst_severity or "").capitalize())) for c in checklist(report, key)
+            (escape(c.section), escape(c.title), STATUS.get(c.status, "Not checked") + (f". {escape(c.reason)}" if c.reason else ""),
+             str(c.findings_count), escape((c.worst_severity or "").capitalize())) for c in used.items
         ]))
 
     # --- findings
@@ -305,18 +307,18 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     if comparison:
         out.append("<h3>Not confirmed as fixed</h3><p class='note'>No longer reported, but this scan could not have "
                    "shown them or cannot settle it.</p>")
-        out.append(_finding_table(unconfirmed, keys, with_fix=True))
-        out.append("<h3>New since the earlier scan</h3>" + _finding_table(pick(comparison.new), keys, with_fix=True))
-        out.append("<h3>Still open</h3>" + _finding_table(pick(comparison.remaining), keys, with_fix=True))
+        out.append(_finding_table(unconfirmed, frameworks, with_fix=True))
+        out.append("<h3>New since the earlier scan</h3>" + _finding_table(pick(comparison.new), frameworks, with_fix=True))
+        out.append("<h3>Still open</h3>" + _finding_table(pick(comparison.remaining), frameworks, with_fix=True))
     else:
         current.sort(key=lambda i: (-SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
-        out.append(_finding_table([ComparedFinding(issue=i) for i in current], keys, with_fix=True))
+        out.append(_finding_table([ComparedFinding(issue=i) for i in current], frameworks, with_fix=True))
     if elsewhere:
         out.append("<h3>In tests and documentation, not counted as open</h3><p class='note'>This code does not run in the "
                    "application. A real password or key in it is still exposed, so check those.</p>")
         elsewhere.sort(key=lambda i: (i.weakness != "secret", -SEVERITY_ORDER.index(i.severity.value), i.file, i.line or 0))
         shown = [ComparedFinding(issue=i) for i in elsewhere[:_MAX_ELSEWHERE]]
-        out.append(_finding_table(shown, keys, with_fix=False))
+        out.append(_finding_table(shown, frameworks, with_fix=False))
         if len(elsewhere) > _MAX_ELSEWHERE:
             out.append(f"<p>{len(elsewhere) - _MAX_ELSEWHERE:,} more are in the JSON report.</p>")
     out.append("<h2>6. Marked as false positives</h2>")
@@ -324,7 +326,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     if comparison:
         out.append("<h2>7. Fixed since the earlier scan</h2><p class='note'>The later scan looked for these again "
                    "and did not find them.</p>")
-        out.append(_finding_table(pick(comparison.fixed), keys, with_fix=False))
+        out.append(_finding_table(pick(comparison.fixed), frameworks, with_fix=False))
     out.append(f"<h2>{8 if comparison else 7}. Speed and structure</h2><p class='note'>These are not security "
                "findings and are not counted above.</p>")
     out.append(_quality(quality, load_test))

@@ -28,7 +28,7 @@ from app.core.models import (
 )
 from app.services import report_content as rc
 from app.services.compare import compare
-from app.services.frameworks import FRAMEWORKS, build_checklist
+from app.services.frameworks import build_checklist, to_scan
 from app.services.report_charts import Part, bars, score, stacked, whole
 from app.services.report_files import write_report
 from clarix_cli.cli import main
@@ -46,7 +46,7 @@ def _issue(severity="high", file="app/shop.py", line: int | None = 3, verdict=No
 
 def _rule(severity="high", **more) -> Issue:
     return _issue(severity, **{"source": "clarix", "rule_id": "owasp-008", "weakness": "sql-injection", "cwe": "CWE-89",
-                               "description": "SQL built from input.", "compliance_refs": ["A03:2021 — Injection"]} | more)
+                               "description": "SQL built from input.", "compliance_refs": ["A05:2025 — Injection"]} | more)
 
 
 def _report(*issues: Issue, ai=True, **more) -> ProjectReport:
@@ -54,8 +54,7 @@ def _report(*issues: Issue, ai=True, **more) -> ProjectReport:
                             ai=AICoverage(requested=ai, files_reviewed=9))
     report = ProjectReport(repo_name="acme/shop", source_type="local", project_level_issues=list(issues), coverage=coverage,
                            generated_at="2026-03-04T05:06:07+00:00", metadata={"llm_model": "model-a"}, **more)
-    for key in FRAMEWORKS:
-        setattr(report, f"{key}_checklist", build_checklist(key, issues))
+    report.checklists = [build_checklist(framework, issues) for framework in to_scan([], uses_ai=False)]
     return report
 
 
@@ -160,8 +159,8 @@ def test_the_short_report_says_what_it_leaves_out():
 def test_a_framework_limits_the_findings():
     report = _report(_rule(), _issue("critical", line=8))
     text = _text(rc.build_document(report, framework="owasp"))
-    assert "No critical findings that concern OWASP Top 10 (2021), but 1 finding rated high is open." in text
-    assert "1 other finding not mapped to OWASP Top 10 (2021)" in text
+    assert "No critical findings that concern OWASP Top 10:2025, but 1 finding rated high is open." in text
+    assert "1 other finding not mapped to OWASP Top 10:2025" in text
     assert "HIPAA Security Rule" not in text
     with pytest.raises(ValueError, match="Unknown framework"):
         write_report("pdf", report, framework="x")

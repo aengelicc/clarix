@@ -17,7 +17,7 @@ from app.services.ai_review import describe_models
 from app.services.audit_report import ROUTE_STATUS, SCANNER_STATUS, STATUS, is_quality
 from app.services.compare import ComparedFinding, Comparison, facts, findings
 from app.services.fix_plan import build_plan
-from app.services.frameworks import FRAMEWORKS, checklist, get_framework
+from app.services.frameworks import Framework, checklist, in_report, reported
 from app.services.load_test import LoadTestResult
 from app.services.report_charts import SEVERITY_COLORS, Chart, Part, bars, score, stacked, whole
 from app.services.sarif import CLARIX_VERSION
@@ -242,7 +242,7 @@ def _places(issues: Sequence[Issue], limit: int | None = None) -> str:
     return text + (f"; and {len(issues) - limit:,} more in the JSON report" if limit and len(issues) > limit else "")
 
 
-def _finding(number: int, group: Sequence[Issue], keys: Sequence[str], new: set[int], all_places: bool, reason: str = "") -> Finding:
+def _finding(number: int, group: Sequence[Issue], frameworks: Sequence[Framework], new: set[int], all_places: bool, reason: str = "") -> Finding:
     first = group[0]
     look, design = first.second_look, first.design
     tags = [_EVIDENCE[evidence(first)][0]]
@@ -267,7 +267,7 @@ def _finding(number: int, group: Sequence[Issue], keys: Sequence[str], new: set[
         extra.append(("Status", reason))
     steps = " ".join(f"({n}) {step}" for n, step in enumerate(design.steps, 1)) if design else ""
     extra.append(("Fix", steps or first.recommendation))
-    about = [r for key in keys for r in FRAMEWORKS[key].refs(first)]
+    about = [r for framework in frameworks for r in framework.refs_of(first)]
     if first.cwe:
         about.insert(0, first.cwe)
     if first.rule_id:
@@ -293,8 +293,8 @@ class _Report:
         self.report, self.comparison, self.framework = report, comparison, framework
         self.coverage: ScanCoverage = report.coverage
         self.detail, self.sha256, self.load_test = detail, sha256, load_test
-        self.chosen = get_framework(framework)
-        self.keys = [framework.lower()] if framework else list(FRAMEWORKS)
+        self.chosen = in_report(report, framework)
+        self.frameworks = reported(report, framework)
 
         every = findings(report)
         self.open = sorted((i for i in every if self._wanted(i) and i.area == "app"), key=_rank)
@@ -312,7 +312,7 @@ class _Report:
         self.numbers = {id(i): n for n, group in enumerate(self.entries, 1) for i in group}
 
     def _wanted(self, issue: Issue) -> bool:
-        return bool(self.chosen.refs(issue)) if self.chosen else not is_quality(issue)
+        return bool(self.chosen.refs_of(issue)) if self.chosen else not is_quality(issue)
 
     def _pick(self, items: Sequence[ComparedFinding]) -> list[ComparedFinding]:
         return [f for f in items if self._wanted(f.issue) and f.issue.area == "app"]
@@ -443,9 +443,10 @@ class _Report:
     def _controls_chart(self) -> Chart:
         colors = {"fail": "#13233f", "incomplete": "#2b62ad", "no_findings": "#84b9f3", "not_checked": "#c5ccd6"}
         rows = []
-        for key in self.keys:
-            count = Counter(c.status if c.status in colors else "not_checked" for c in checklist(self.report, key))
-            rows.append((FRAMEWORKS[key].name, [Part(STATUS[s], count[s], color) for s, color in colors.items()]))
+        for framework in self.frameworks:
+            used = checklist(self.report, framework)
+            count = Counter(c.status if c.status in colors else "not_checked" for c in used.items)
+            rows.append((framework.name if len(framework.name) < 22 else used.label or framework.name, [Part(STATUS[s], count[s], color) for s, color in colors.items()]))
         return stacked(rows, PAGE_WIDTH, share=True)
 
     # --- for people who fix
@@ -522,12 +523,13 @@ class _Report:
     def _controls(self) -> Iterator[Block]:
         yield Heading("Controls")
         yield Para("A finding counts for every control that it concerns. No result here says that a control is met.", "note")
-        for key in self.keys:
-            yield Heading(FRAMEWORKS[key].name, 2)
-            yield Para(FRAMEWORKS[key].disclaimer, "note")
+        for framework in self.frameworks:
+            used = checklist(self.report, framework)
+            yield Heading(framework.name, 2)
+            yield Para(" ".join(filter(None, (used.disclaimer or framework.disclaimer, used.upcoming))), "note")
             yield Table(("Control", "Title", "Result", "Findings", "Worst"), [
-                (c.section, c.title, STATUS.get(c.status, "Not checked"), f"{c.findings_count:,}", (c.worst_severity or "").capitalize())
-                for c in checklist(self.report, key)], (0.2, 0.36, 0.2, 0.12, 0.12))
+                (c.section, c.title, STATUS.get(c.status, "Not checked") + (f". {c.reason}" if c.reason else ""), f"{c.findings_count:,}", (c.worst_severity or "").capitalize())
+                for c in used.items], (0.18, 0.3, 0.32, 0.1, 0.1))
 
     def _plan(self) -> Iterator[Block]:
         plan = build_plan(self.report, self.framework)
@@ -562,7 +564,7 @@ class _Report:
                             (0.8, 0.2), frozenset({0}))
                 continue
             for n, group in entries:
-                yield _finding(n, group, self.keys, self.new, all_places=not short)
+                yield _finding(n, group, self.frameworks, self.new, all_places=not short)
 
     def _not_confirmed(self) -> Iterator[Block]:
         if not self.unconfirmed:
@@ -574,7 +576,7 @@ class _Report:
         yield _severity_table([("Not confirmed as fixed", issues)])
         shown = [f for f in self.unconfirmed if self.detail == "all" or f.issue.severity.value in _SERIOUS]
         for n, f in enumerate(sorted(shown, key=lambda f: _rank(f.issue)), len(self.entries) + 1):
-            yield _finding(n, [f.issue], self.keys, set(), True, f.reason)
+            yield _finding(n, [f.issue], self.frameworks, set(), True, f.reason)
         if len(shown) < len(self.unconfirmed):
             yield Para(f"{len(self.unconfirmed) - len(shown):,} more of lower severity are in the report with all findings.", "note")
 

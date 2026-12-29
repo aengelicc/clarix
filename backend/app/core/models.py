@@ -2,7 +2,7 @@
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from app.core.areas import Area, area
 
@@ -96,6 +96,24 @@ class ComplianceChecklistItem(BaseModel):
     findings_count: int = 0
     status: str = "not_checked"  # see ChecklistStatus
     worst_severity: str | None = None
+    reason: str = ""  # why it was not checked
+
+
+class Checklist(BaseModel):
+    """The controls of one edition of a framework. See app/services/frameworks.py."""
+    framework: str  # its id with the edition, such as "owasp-2025"
+    name: str
+    label: str = ""
+    disclaimer: str = ""
+    upcoming: str = ""  # an edition that was announced but not in force at the time of the scan
+    items: list[ComplianceChecklistItem] = Field(default_factory=list)
+
+
+# The editions of reports from before checklists had one, with the names used then.
+_FIRST_EDITIONS = {
+    "hipaa": ("hipaa-2013", "HIPAA Security Rule"), "pci": ("pci-4.0", "PCI-DSS v4.0"), "gdpr": ("gdpr-2016", "GDPR"),
+    "soc2": ("soc2-2017", "SOC 2"), "owasp": ("owasp-2021", "OWASP Top 10 (2021)"), "cis": ("cis-8", "CIS Controls v8"),
+}
 
 
 class FileAnalysis(BaseModel):
@@ -286,18 +304,24 @@ class ProjectReport(BaseModel):
     file_analyses: list[FileAnalysis] = Field(default_factory=list)
     project_level_issues: list[Issue] = Field(default_factory=list)
     security_findings: list[Issue] = Field(default_factory=list)
-    hipaa_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
-    pci_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
-    gdpr_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
-    soc2_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
-    owasp_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
-    cis_checklist: list[ComplianceChecklistItem] = Field(default_factory=list)
+    checklists: list[Checklist] = Field(default_factory=list)
+    ai_libraries: list[str] = Field(default_factory=list)  # that the application uses, see app/services/ai_app_checks.py
     coverage: ScanCoverage | None = None
     code_map: CodeMap | None = None
     design_review: DesignReview | None = None
     routes: list[WebRoute] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
     generated_at: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_older_report(cls, data: Any) -> Any:
+        """Reports used to have one field for each of six frameworks, without an edition."""
+        if not isinstance(data, dict) or "checklists" in data:
+            return data
+        old = [{"framework": id_, "name": name, "items": items} for key, (id_, name) in _FIRST_EDITIONS.items()
+               if (items := data.get(f"{key}_checklist"))]
+        return {**data, "checklists": old} if old else data
 
 
 class SecurityRule(BaseModel):
@@ -308,7 +332,7 @@ class SecurityRule(BaseModel):
     description: str
     recommendation: str
     language: str = "*"        # "*" = any; e.g. "Python", "JavaScript"
-    scanner: str               # "security", "hipaa", "pci", "gdpr", "soc2"
+    scanner: str               # "security", or a framework such as "hipaa"
     rule_type: str             # "secret", "dangerous", "compliance"
     compliance_ref: str | None = None
     enabled: bool = True
@@ -358,8 +382,7 @@ class AnalyzeRequest(BaseModel):
     analysis_mode: Literal["static", "per_file", "bundle"] = "per_file"
     # Optional list of compliance frameworks to focus the LLM on. Examples:
     # ["hipaa"], ["pci", "soc2"], ["gdpr"]. Omit (or pass []) to use the
-    # generic prompt. Valid ids are case-insensitive and live in
-    # app/services/framework_prompts.py.
+    # generic prompt. GET /api/frameworks lists them.
     frameworks: list[str] | None = None
     label: str | None = Field(None, max_length=100)  # such as a release number, for the history of the project
 

@@ -63,7 +63,7 @@ def _hits(language: str, code: str) -> dict[str | None, Severity]:
 
 
 def _statuses(report) -> set[str]:
-    return {c.status for name in ("hipaa", "pci", "gdpr", "soc2", "owasp", "cis") for c in getattr(report, f"{name}_checklist")}
+    return {item.status for c in report.checklists for item in c.items}
 
 
 # --- 1. files that were skipped without a word ---------------------------------------
@@ -363,7 +363,7 @@ def test_a_printed_secret_has_its_own_weakness(tmp_path):
     _write(tmp_path, {"a.py": "print(api_key)\n"})
     [issue] = [i for i in all_issues(_scan(tmp_path)) if i.rule_id == "sec-log-000"]
     assert (issue.weakness, issue.cwe) == ("secret-in-log", "CWE-532")
-    assert any(ref.startswith("A09:2021") for ref in issue.compliance_refs)
+    assert any(ref.startswith("A09:2025") for ref in issue.compliance_refs)
 
 
 def test_new_rules_finish_on_a_minified_line():

@@ -11,6 +11,7 @@ Covers:
 import pytest
 
 from app.services import framework_prompts, llm_cache
+from app.services.frameworks import KEYS
 
 
 @pytest.fixture(autouse=True)
@@ -27,9 +28,9 @@ def _reset_llm_cache():
 # ---------------------------------------------------------------------------
 
 
-def test_list_frameworks_returns_six_ids():
+def test_every_framework_that_can_be_chosen_has_instructions():
     ids = framework_prompts.list_frameworks()
-    assert set(ids) == {"hipaa", "pci", "soc2", "gdpr", "owasp", "cis"}
+    assert set(ids) == set(KEYS)
     # Must be sorted for stable UI / API ordering.
     assert ids == sorted(ids)
 
@@ -42,7 +43,7 @@ def test_every_framework_has_substantive_instructions():
         # Sanity: every block should mention its own framework name at least once
         # (whitespace-stripped, so "SOC 2" matches the "soc2" id).
         normalized = "".join(text.upper().split())
-        assert fid.upper() in normalized, f"{fid} doesn't self-identify in instructions"
+        assert fid.upper().replace("-LLM", "").replace("-AGENTIC", "").replace("-2021", "") in normalized, f"{fid} doesn't self-identify in instructions"
 
 
 # ---------------------------------------------------------------------------

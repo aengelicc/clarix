@@ -1,0 +1,196 @@
+{
+ "id": "owasp-2025",
+ "family": "owasp",
+ "edition": "2025",
+ "current": true,
+ "name": "OWASP Top 10:2025",
+ "label": "OWASP Top 10",
+ "about": "A01–A10 web application risks",
+ "refs": "A\\d\\d:2025",
+ "source": "https://owasp.org/Top10/2025/",
+ "checked": "2026-12-29",
+ "upcoming": "",
+ "disclaimer": "It does not replace a penetration test.",
+ "controls": [
+  {
+   "section": "A01:2025",
+   "title": "Broken Access Control",
+   "description": "Users can act outside their permissions. This now includes server-side request forgery.",
+   "match": "A01:2025"
+  },
+  {
+   "section": "A02:2025",
+   "title": "Security Misconfiguration",
+   "description": "Unsafe defaults, open cloud storage, debug features and missing hardening.",
+   "match": "A02:2025"
+  },
+  {
+   "section": "A03:2025",
+   "title": "Software Supply Chain Failures",
+   "description": "Vulnerable, outdated or tampered packages, and weak build and delivery steps.",
+   "match": "A03:2025"
+  },
+  {
+   "section": "A04:2025",
+   "title": "Cryptographic Failures",
+   "description": "Missing, weak or wrongly used cryptography, and predictable random values.",
+   "match": "A04:2025"
+  },
+  {
+   "section": "A05:2025",
+   "title": "Injection",
+   "description": "Input that reaches an interpreter as code: SQL, commands, scripts and markup.",
+   "match": "A05:2025"
+  },
+  {
+   "section": "A06:2025",
+   "title": "Insecure Design",
+   "description": "Missing or weak protections in the design itself.",
+   "match": "A06:2025",
+   "not_checked": "A06 is about the design, which the rules cannot judge. The AI review can report design problems, but they are not counted here."
+  },
+  {
+   "section": "A07:2025",
+   "title": "Authentication Failures",
+   "description": "Weak sign-in, sessions, credentials or certificate checks.",
+   "match": "A07:2025"
+  },
+  {
+   "section": "A08:2025",
+   "title": "Software or Data Integrity Failures",
+   "description": "Code or data that is trusted without checking where it came from.",
+   "match": "A08:2025"
+  },
+  {
+   "section": "A09:2025",
+   "title": "Security Logging and Alerting Failures",
+   "description": "Events that are not logged, or that alert nobody.",
+   "match": "A09:2025"
+  },
+  {
+   "section": "A10:2025",
+   "title": "Mishandling of Exceptional Conditions",
+   "description": "Errors that are swallowed, reveal details or leave the system open.",
+   "match": "A10:2025"
+  }
+ ],
+ "findings": {
+  "secret": [
+   "A07:2025 — Authentication Failures"
+  ],
+  "secret-in-log": [
+   "A09:2025 — Security Logging and Alerting Failures"
+  ],
+  "default-credential": [
+   "A07:2025 — Authentication Failures"
+  ],
+  "sql-injection": [
+   "A05:2025 — Injection"
+  ],
+  "nosql-injection": [
+   "A05:2025 — Injection"
+  ],
+  "command-injection": [
+   "A05:2025 — Injection"
+  ],
+  "code-injection": [
+   "A05:2025 — Injection"
+  ],
+  "deserialization": [
+   "A08:2025 — Software or Data Integrity Failures"
+  ],
+  "xss": [
+   "A05:2025 — Injection"
+  ],
+  "xxe": [
+   "A02:2025 — Security Misconfiguration"
+  ],
+  "path-traversal": [
+   "A01:2025 — Broken Access Control"
+  ],
+  "ssrf": [
+   "A01:2025 — Broken Access Control"
+  ],
+  "open-redirect": [
+   "A01:2025 — Broken Access Control"
+  ],
+  "csrf": [
+   "A01:2025 — Broken Access Control"
+  ],
+  "tls-verification": [
+   "A07:2025 — Authentication Failures"
+  ],
+  "cleartext": [
+   "A04:2025 — Cryptographic Failures"
+  ],
+  "weak-crypto": [
+   "A04:2025 — Cryptographic Failures"
+  ],
+  "weak-random": [
+   "A04:2025 — Cryptographic Failures"
+  ],
+  "debug-mode": [
+   "A02:2025 — Security Misconfiguration"
+  ],
+  "cors": [
+   "A02:2025 — Security Misconfiguration"
+  ],
+  "insecure-cookie": [
+   "A02:2025 — Security Misconfiguration"
+  ],
+  "idor": [
+   "A01:2025 — Broken Access Control"
+  ],
+  "missing-access-check": [
+   "A01:2025 — Broken Access Control"
+  ],
+  "swallowed-exception": [
+   "A10:2025 — Mishandling of Exceptional Conditions"
+  ],
+  "missing-audit-log": [
+   "A09:2025 — Security Logging and Alerting Failures"
+  ],
+  "auth-bypass": [
+   "A07:2025 — Authentication Failures"
+  ],
+  "vulnerable-dependency": [
+   "A03:2025 — Software Supply Chain Failures"
+  ],
+  "infrastructure": [
+   "A02:2025 — Security Misconfiguration"
+  ],
+  "model-output-code": [
+   "A05:2025 — Injection"
+  ],
+  "model-output-shell": [
+   "A05:2025 — Injection"
+  ],
+  "model-output-sql": [
+   "A05:2025 — Injection"
+  ],
+  "model-output-html": [
+   "A05:2025 — Injection"
+  ],
+  "secret-in-prompt": [
+   "A07:2025 — Authentication Failures"
+  ],
+  "unpinned-model": [
+   "A08:2025 — Software or Data Integrity Failures"
+  ],
+  "model-code-trusted": [
+   "A08:2025 — Software or Data Integrity Failures"
+  ]
+ },
+ "replaces": {
+  "A01:2021": "A01:2025 — Broken Access Control",
+  "A02:2021": "A04:2025 — Cryptographic Failures",
+  "A03:2021": "A05:2025 — Injection",
+  "A04:2021": "A06:2025 — Insecure Design",
+  "A05:2021": "A02:2025 — Security Misconfiguration",
+  "A06:2021": "A03:2025 — Software Supply Chain Failures",
+  "A07:2021": "A07:2025 — Authentication Failures",
+  "A08:2021": "A08:2025 — Software or Data Integrity Failures",
+  "A09:2021": "A09:2025 — Security Logging and Alerting Failures",
+  "A10:2021": "A01:2025 — Broken Access Control"
+ }
+}

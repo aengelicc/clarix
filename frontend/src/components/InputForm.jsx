@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Search, Folder, Loader2, Settings2, KeyRound, FolderOpen } from 'lucide-react';
 import { apiFetch, getAccessToken, requestJson, setAccessToken } from '../lib/api';
 import { modelKey } from '../lib/models';
+import { useFrameworks } from '../hooks/useFrameworks';
 
 export default function InputForm({ config, setConfig, onAnalyze, onTokenChange, loading }) {
   const [sourceType, setSourceType] = useState('github');
@@ -11,6 +12,7 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
   const [accessToken, setToken] = useState(getAccessToken);
 
   const [models, setModels] = useState([]);
+  const { frameworks, error: frameworksError } = useFrameworks(showSettings);
 
   useEffect(() => {
     if (!showSettings) return undefined;
@@ -337,17 +339,12 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
               </div>
               <p className="text-xs text-slate-500 mb-2">
                 The report opens with the one you pick, and an AI review focuses on it.
-                Findings are always mapped to all six.
+                Findings are always mapped to the current edition of each. The two for AI join in when
+                the application uses an AI library, or when you pick them.
               </p>
+              {frameworksError && <p className="text-xs text-red-700 mb-2">The list could not be loaded: {frameworksError}</p>}
               <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
-                {[
-                  { id: 'hipaa', label: 'HIPAA', desc: 'PHI safeguards (§164.308–§164.514)' },
-                  { id: 'pci', label: 'PCI DSS v4.0', desc: 'Cardholder data (Req 1–12)' },
-                  { id: 'soc2', label: 'SOC 2', desc: 'Trust Services Criteria' },
-                  { id: 'gdpr', label: 'GDPR', desc: 'EU data protection' },
-                  { id: 'owasp', label: 'OWASP Top 10', desc: 'A01–A10 web app risks' },
-                  { id: 'cis', label: 'CIS Controls v8', desc: 'System hardening' },
-                ].map(({ id, label, desc }) => {
+                {frameworks.map(({ key: id, name, about }) => {
                   const checked = config.frameworks.includes(id);
                   return (
                     <label key={id} className="flex items-start gap-2 cursor-pointer">
@@ -363,8 +360,8 @@ export default function InputForm({ config, setConfig, onAnalyze, onTokenChange,
                         className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                       />
                       <div>
-                        <span className="text-xs font-semibold text-slate-700">{label}</span>
-                        <p className="text-xs text-slate-500 leading-tight">{desc}</p>
+                        <span className="text-xs font-semibold text-slate-700">{name}</span>
+                        <p className="text-xs text-slate-500 leading-tight">{about}</p>
                       </div>
                     </label>
                   );

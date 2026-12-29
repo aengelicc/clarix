@@ -1,6 +1,6 @@
 """Runs scanners as separate programs and turns their results into Clarix findings.
 
-Except for the code map and the route table, which are part of Clarix, they are open-source programs
+Except for those with a `script`, which are part of Clarix, they are open-source programs
 with licenses that allow Clarix to be hosted and sold. A scanner that is not installed is reported as missing.
 
 A scanned repository is untrusted. Several of these tools read settings from
@@ -27,6 +27,7 @@ import pathspec
 
 from app.core.models import SEVERITY_ORDER, Category, CodeMap, DesignReview, Issue, ScannerRun, Severity, WebRoute
 from app.services import design, weaknesses
+from app.services.ai_app_checks import OTHER_MANIFESTS
 from app.services.codemap import TEST_CODE
 from app.services.file_utils import SKIP_DIRS, Selection
 from app.services.processes import Cancelled, ProcessError, execute, find_program
@@ -53,6 +54,8 @@ class Result:
     uses: dict[str, list[str]] = field(default_factory=dict)  # a file to the files it imports
     routes: list[WebRoute] = field(default_factory=list)
     design_review: DesignReview | None = None
+    ai_libraries: list[str] = field(default_factory=list)
+    detail: str = ""  # in place of "N files could not be parsed"
 
 
 @dataclass(frozen=True)
@@ -105,7 +108,7 @@ def _relative(path: str, code: Path) -> str:
 # Checks that only note an import or an assert say nothing about how it is used.
 _BANDIT_SKIP = "B101," + ",".join(f"B{n}" for n in range(401, 416))
 # Where Bandit's CWE is broader than what the check looks for.
-_BANDIT_WEAKNESS = {"B102": "code-injection", "B201": "debug-mode", "B506": "deserialization"}
+_BANDIT_WEAKNESS = {"B102": "code-injection", "B201": "debug-mode", "B506": "deserialization", "B615": "unpinned-model"}
 
 
 def _parse_bandit(data: Any, code: Path) -> Result:
@@ -390,6 +393,41 @@ def _parse_architecture(data: Any, code: Path) -> Result:
     return result
 
 
+# --- AI code: what an application does with a model and its replies ------------------
+
+_AI_CODE: dict[str, tuple[str, Severity, str]] = {
+    "model-output-code": ("model-output-code", Severity.HIGH, "A reply of an AI model is run as code here. Whoever writes text that the model "
+                          "reads can make it write code."),
+    "model-output-shell": ("model-output-shell", Severity.HIGH, "A reply of an AI model decides which command runs here. Whoever writes text that "
+                           "the model reads can make it run another one."),
+    "model-output-sql": ("model-output-sql", Severity.HIGH, "A reply of an AI model becomes part of a database query here."),
+    "model-output-html": ("model-output-html", Severity.HIGH, "A reply of an AI model is placed in a web page without escaping, so it can "
+                          "contain a script."),
+    "text-in-system-prompt": ("text-in-system-prompt", Severity.MEDIUM, "Text from a user or from outside is placed in the system prompt, where "
+                              "the model takes it as an instruction."),
+    "secret-in-prompt": ("secret-in-prompt", Severity.HIGH, "A password or key is sent to the AI model in a prompt. The model can repeat it to a user."),
+    "tool-without-approval": ("tool-without-approval", Severity.MEDIUM, "The AI model can use this function to change, send or run something, and "
+                              "Clarix sees no step in which a person approves it."),
+    "model-decides": ("model-decides", Severity.MEDIUM, "A reply of an AI model changes a record here, and Clarix sees no person who checks it."),
+    "unlimited-model-use": ("unlimited-model-use", Severity.LOW, "This request to an AI model has no limit on the length of the reply, and so on its cost. "
+                            "Check the other requests in this file too."),
+    "endless-model-loop": ("unlimited-model-use", Severity.MEDIUM, "This loop asks an AI model again and again, and has no limit on the number of times."),
+    "unpinned-model": ("unpinned-model", Severity.LOW, "This downloads a model or dataset without a fixed version, so its owner can change what runs here."),
+    "model-code-trusted": ("model-code-trusted", Severity.HIGH, "trust_remote_code=True runs program code that comes with the model or dataset."),
+}
+
+
+def _parse_ai_code(data: Any, code: Path) -> Result:
+    unread = data["unread"]
+    result = Result(unread=unread, unread_reasons=data["reasons"], ai_libraries=data["libraries"], detail=(
+        f"{len(unread)} file{' was' if len(unread) == 1 else 's were'} not checked, because the checks for AI code read only Python "
+        "that has no syntax errors") if unread else "")
+    for f in data["findings"]:
+        weakness, severity, text = _AI_CODE[f["rule"]]
+        result.issues.append(_issue("ai-code", f["rule"], weakness, severity, f["file"], f["line"], text))
+    return result
+
+
 # --- registry ------------------------------------------------------------------
 
 _JS_CODE = ("*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs", "*.vue")
@@ -481,6 +519,12 @@ SCANNERS: tuple[Scanner, ...] = (
         ("wrong-way-dependency", "part-circle", "hub-file", "skipped-layer", "scattered-settings"), {"*": "included"},
         lambda code, out: [str(code), str(out)],
         _parse_architecture, ok_codes=(0,), script="architecture.py",
+    ),
+    Scanner(
+        "ai-code", "AI code checks", "MIT", "how the application uses AI models", ("*.py", *_JS_CODE, *OTHER_MANIFESTS),
+        tuple(dict.fromkeys(weakness for weakness, _, _ in _AI_CODE.values())), {"*": "included"},
+        lambda code, out: [str(code), str(out)],
+        _parse_ai_code, ok_codes=(0,), script="ai_app_checks.py",
     ),
 )
 
@@ -580,7 +624,7 @@ def _run_one(scanner: Scanner, files: list[str], code: Path, work: Path, timeout
         run.findings = len(result.issues)
         if result.unread:
             run.status = "partial"
-            run.detail = f"{len(result.unread)} file{'' if len(result.unread) == 1 else 's'} could not be parsed"
+            run.detail = result.detail or f"{len(result.unread)} file{'' if len(result.unread) == 1 else 's'} could not be parsed"
             run.unread_files, run.unread_reasons = result.unread, result.unread_reasons
         return run, result
     output = (work / "log.txt").read_text(encoding="utf-8", errors="replace") if (work / "log.txt").exists() else ""
@@ -597,6 +641,7 @@ class ScannerResults:
     uses: dict[str, list[str]] = field(default_factory=dict)
     routes: list[WebRoute] = field(default_factory=list)
     design_review: DesignReview | None = None
+    ai_libraries: list[str] = field(default_factory=list)
 
 
 def run_scanners(
@@ -629,4 +674,5 @@ def run_scanners(
         uses=next((r.uses for _, r in results.values() if r.uses), {}),
         routes=[route for _, r in results.values() for route in r.routes],
         design_review=next((r.design_review for _, r in results.values() if r.design_review), None),
+        ai_libraries=[name for _, r in results.values() for name in r.ai_libraries],
     )

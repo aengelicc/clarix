@@ -1,0 +1,150 @@
+{
+ "id": "pci-4.0.1",
+ "family": "pci",
+ "edition": "4.0.1",
+ "current": true,
+ "name": "PCI DSS v4.0.1",
+ "label": "PCI DSS",
+ "about": "Cardholder data (Req 1–12)",
+ "refs": "PCI-DSS",
+ "source": "https://www.pcisecuritystandards.org/document_library/",
+ "checked": "2026-12-29",
+ "upcoming": "",
+ "disclaimer": "Certification requires an assessment under the PCI DSS program.",
+ "controls": [
+  {
+   "section": "Req 2",
+   "title": "Apply Secure Configurations",
+   "description": "Configure system components securely. Checked by Checkov in infrastructure files.",
+   "match": "PCI-DSS Req 2"
+  },
+  {
+   "section": "Req 3",
+   "title": "Protect Stored Account Data",
+   "description": "Do not store prohibited data (CVV, track data). Encrypt stored PANs with strong cryptography.",
+   "match": "PCI-DSS Req 3"
+  },
+  {
+   "section": "Req 3.3",
+   "title": "Sensitive Authentication Data Is Not Kept",
+   "description": "CVV/CVC codes and full magnetic stripe track data must never be stored after authorization.",
+   "match": "PCI-DSS Req 3.3"
+  },
+  {
+   "section": "Req 4",
+   "title": "Encrypt Cardholder Data in Transit",
+   "description": "Use strong cryptography (TLS 1.2+) to safeguard cardholder data during transmission over open networks.",
+   "match": "PCI-DSS Req 4"
+  },
+  {
+   "section": "Req 6",
+   "title": "Develop and Maintain Secure Systems",
+   "description": "Protect all system components from known vulnerabilities. Apply security patches; avoid hardcoded credentials.",
+   "match": "PCI-DSS Req 6"
+  },
+  {
+   "section": "Req 8",
+   "title": "Identify and Authenticate Access",
+   "description": "Assign unique IDs, enforce strong authentication, and prohibit default or shared credentials.",
+   "match": "PCI-DSS Req 8"
+  },
+  {
+   "section": "Req 10",
+   "title": "Log and Monitor All Access",
+   "description": "Implement audit logging for all access to cardholder data and critical system components.",
+   "match": "PCI-DSS Req 10"
+  },
+  {
+   "section": "Req 12.5",
+   "title": "Document and Validate the Scope",
+   "description": "Know which systems store, process or send card data, and keep them apart from the rest.",
+   "match": "PCI-DSS Req 12.5"
+  }
+ ],
+ "findings": {
+  "secret": [
+   "PCI-DSS Req 8.6.2 — Authentication Management"
+  ],
+  "default-credential": [
+   "PCI-DSS Req 2.2.2 — Vendor Default Accounts"
+  ],
+  "sql-injection": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "nosql-injection": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "command-injection": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "code-injection": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "deserialization": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "xss": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "xxe": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "path-traversal": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "ssrf": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "open-redirect": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "csrf": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "tls-verification": [
+   "PCI-DSS Req 4.2 — Transmission Security"
+  ],
+  "cleartext": [
+   "PCI-DSS Req 4.2 — Transmission Security"
+  ],
+  "weak-crypto": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "weak-random": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "insecure-cookie": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "idor": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "missing-access-check": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "missing-audit-log": [
+   "PCI-DSS Req 10.2 — Audit Logging"
+  ],
+  "auth-bypass": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "vulnerable-dependency": [
+   "PCI-DSS Req 6.3.3 — Security Vulnerabilities"
+  ],
+  "infrastructure": [
+   "PCI-DSS Req 2.2 — Secure Configuration"
+  ],
+  "model-output-code": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "model-output-shell": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "model-output-sql": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ],
+  "model-output-html": [
+   "PCI-DSS Req 6.2.4 — Security Vulnerabilities"
+  ]
+ }
+}

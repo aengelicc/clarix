@@ -17,7 +17,7 @@
 [![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white)](https://pre-commit.com)
 
-[**Quick Start**](#-quick-start) · [**Web UI**](#-web-ui) · [**CLI**](#-cli) · [**Docker**](#-docker) · [**Pre-commit**](#-pre-commit-hook) · [**Rules**](#-rules) · [**Contributing**](#-contributing)
+[**Quick Start**](#-quick-start) · [**Web UI**](#-web-ui) · [**CLI**](#-cli) · [**Docker**](#-docker) · [**Pre-commit**](#-pre-commit-hook) · [**Frameworks**](#-compliance-frameworks) · [**Rules**](#-rules) · [**Contributing**](#-contributing)
 
 </div>
 
@@ -29,7 +29,7 @@ Most security scanners fall into one of three traps: **too slow** (full SAST sui
 
 Clarix is built for the *right before I push* moment:
 
-- **159 built-in rules** out of the box — Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10 (2021), CIS Critical Security Controls v8.
+- **159 built-in rules** out of the box — Security, HIPAA, PCI DSS v4.0.1, GDPR, SOC 2, OWASP Top 10:2025, CIS Controls v8.1.
 - **Static-first** — the regex engine needs no API key. Add LLM review only when you want richer findings.
 - **Runs everywhere** — web UI, CLI, Docker, or pre-commit hook. Same rules, same reports.
 - **SARIF-native** — drop results straight into GitHub Code Scanning.
@@ -40,7 +40,8 @@ Clarix is built for the *right before I push* moment:
 
 | | |
 |---|---|
-| 🛡️ **159 built-in rules** | Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, CIS v8 — no API key required. |
+| 🛡️ **159 built-in rules** | Security, HIPAA, PCI DSS, GDPR, SOC 2, OWASP Top 10, CIS Controls — no API key required. |
+| 🧠 **AI application checks** | For code that uses an AI model: replies that run as code or commands, user text in the system prompt, tools without approval, and more, mapped to the OWASP lists for LLM and agentic applications. |
 | 🔎 **Open-source scanners** | Bandit, njsscan, Gitleaks, OSV-Scanner, Checkov, Ruff and Oxlint, merged into one report without duplicates and mapped to each framework. |
 | 🔁 **Fix loop** | Turn a report into a short fix plan, rescan, see what was really fixed, and download a report for your auditor. |
 | 🕰️ **History** | Every finding of a project over all its scans: when it was found, fixed or came back, and what was decided, with a lifetime report. |
@@ -113,7 +114,7 @@ Open **http://localhost:5173** — the dev server proxies API calls to `:8000` a
 2. *(Optional)* Open **Analysis Settings** to pick an LLM provider, or toggle **Static analysis only** to skip LLM calls entirely.
 3. Click **Start Analysis**.
 
-Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, with tabs for the fix plan, changes since the last scan, each kind of finding, architecture, compliance and files. The Compliance tab has separate views for HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10, and CIS Controls v8.
+Scans run in the background and are listed under the form, so you can close the page and come back. The report opens by itself when the scan is done, with tabs for the fix plan, changes since the last scan, each kind of finding, architecture, compliance and files. The Compliance tab has a view for each [compliance framework](#-compliance-frameworks).
 
 ### From report to fixed
 
@@ -254,6 +255,7 @@ If the scan uses AI, Clarix first shows the estimated cost and lets you set a sp
 | `GET /api/scans/{id}/resume` | Whether resuming uses AI, and what it would cost |
 | `GET /api/scans/{id}/ai-review` | How many application files the AI has read, and what the rest would cost with each model |
 | `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `llm_deep_model`, `max_cost_usd` and `api_key` |
+| `GET /api/frameworks` | The compliance frameworks, their editions and what is coming |
 | `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |
 | `POST /api/scans/{id}/plan` | Write the steps with AI; send `framework`, `llm_provider` and `api_key` |
 | `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan. If the scan uses AI, send `confirm_cost: true`, and optionally `max_cost_usd`, or send `without_ai: true` |
@@ -314,11 +316,15 @@ python -m clarix_cli scan ./src --format text
 
 # List rules (filterable by scanner)
 clarix rules --scanner owasp
+
+# List the compliance frameworks, and also check an older edition
+clarix frameworks
+clarix scan ./src --framework owasp-2021
 ```
 
 | | |
 |---|---|
-| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `import`, `history`, `decisions`, `report`, `eval`, `load`, `scanners`, `rules`, `version` |
+| **Subcommands** | `scan`, `plan`, `compare`, `audit`, `import`, `history`, `decisions`, `report`, `eval`, `load`, `scanners`, `frameworks`, `rules`, `version` |
 | **Output formats** | `text`, `json`, `sarif` |
 | **Exit codes** | `0` clean · `1` findings at/above threshold · `2` usage error · `3` scan error |
 
@@ -469,6 +475,7 @@ Without `API_SECRET_TOKEN`, the API only answers requests from the machine it ru
 | [Oxlint](https://github.com/oxc-project/oxc) | Slow patterns and complex functions in JavaScript and TypeScript | MIT | `npm install -g oxlint` | same | same |
 | Code map | Imports between files, queries in loops | part of Clarix | included | included | included |
 | Route table | Web routes without an access check | part of Clarix | included | included | included |
+| AI code checks | How the application uses AI models | part of Clarix | included | included | included |
 
 Clarix runs each one as a separate program and uses whichever it finds on `PATH`. The Docker image has all of them. When one is missing or fails, the scan still finishes, the report says so, and the controls it would have checked are never shown as `no_findings`.
 
@@ -480,9 +487,42 @@ Clarix runs each one as a separate program and uses whichever it finds on `PATH`
 
 ---
 
+## 📋 Compliance frameworks
+
+| Framework | Edition | When it is checked |
+|---|---|---|
+| HIPAA Security Rule | 2013, still in force | Always |
+| PCI DSS | v4.0.1 | Always |
+| GDPR | 2016 | Always |
+| SOC 2 | 2017 criteria, 2022 points of focus | Always |
+| OWASP Top 10 | 2025 | Always |
+| CIS Controls | v8.1 | Always |
+| OWASP Top 10 for LLM Applications | 2026 | When the application uses an AI library, or when you pick it |
+| OWASP Top 10 for Agentic Applications | 2026 | When the application uses an AI library, or when you pick it |
+| OWASP Top 10 | 2021 | Only when you pick it |
+
+These were the current editions on 2026-12-29. `clarix frameworks` shows the source of each, the day it was checked, and changes that are coming, such as the proposed new HIPAA rule.
+
+- **Reports keep their edition.** A report from an earlier version of Clarix still opens with the names and controls it was made with. A comparison says when the two scans used different editions.
+- **Controls that Clarix cannot check** are shown as `not_checked`, with the reason. No findings for a control does not prove that it is met.
+- **A new edition** is a new file in `backend/app/data/frameworks/`, with its controls and which problem belongs to which control. The older file stays with `"current": false`, so older reports keep working.
+
+### Checks for applications that use AI
+
+These run without an AI key. They look at Python code for:
+
+- a model's reply that runs as code, a command or SQL, or goes into a page as HTML
+- text from a user in the system prompt, and secrets in a prompt
+- tools that change something without asking a person, and access decided by a model's reply
+- requests without a limit on the reply, models downloaded without a fixed version, and downloaded models that may run their own code
+
+They follow a value through variables, functions and imported files. They do not follow it through a database or the attributes of an object, and say nothing when they are unsure, so a clean result is not proof. In other languages Clarix only notices that an AI library is used, and shows the controls that these checks would cover as not fully checked.
+
+---
+
 ## 🛡️ Rules
 
-Clarix ships with **159 built-in rules** spanning Security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP Top 10 (2021), and CIS Critical Security Controls v8.
+Clarix ships with **159 built-in rules** spanning Security, HIPAA, PCI DSS v4.0.1, GDPR, SOC 2, OWASP Top 10:2025, and CIS Controls v8.1.
 
 Open **Manage security rules** from the home screen to:
 
@@ -503,7 +543,7 @@ clarix/
 │   ├── app/
 │   │   ├── api/           # REST endpoints
 │   │   ├── core/          # Pydantic models & config
-│   │   ├── data/          # built-in rules and compliance controls
+│   │   ├── data/          # built-in rules and compliance frameworks
 │   │   └── services/      # Ingestion, LLM, scanners, rules store
 │   ├── clarix_cli/        # `clarix scan|rules|version` entrypoint
 │   ├── tests/

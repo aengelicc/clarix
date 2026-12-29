@@ -8,7 +8,7 @@ import hashlib
 
 from app.core.models import (
     AIStep,
-    ComplianceChecklistItem,
+    Checklist,
     FileAnalysis,
     ScanCoverage,
     UncheckedFile,
@@ -16,8 +16,8 @@ from app.core.models import (
 from app.services import rules_store
 from app.services.external_scanners import SCANNERS
 from app.services.file_utils import Discovery
-from app.services.frameworks import CONTROLS, FRAMEWORKS
-from app.services.weaknesses import WEAKNESSES
+from app.services.frameworks import FRAMEWORKS
+from app.services.weaknesses import weakness_of_rule
 
 _MAX_NAMED = 10  # folders and file types in the notes; the report lists them all
 
@@ -143,29 +143,32 @@ def finish_coverage(c: ScanCoverage, file_analyses: list[FileAnalysis], discover
     c.complete = not c.notes
 
 
-def apply_coverage_to_checklists(
-    c: ScanCoverage,
-    checklists: dict[str, list[ComplianceChecklistItem]],
-) -> None:
+def apply_coverage_to_checklists(c: ScanCoverage, checklists: list[Checklist], uses_ai: bool = True) -> None:
     """Replace "no_findings" where the scan did not look hard enough to say it."""
     rules = rules_store.get_all_rules()
-    # The controls that each external scanner used in this scan can show a problem with.
-    covered = {s.id: [ref for w in s.weaknesses for ref in WEAKNESSES[w].refs] for s in SCANNERS}
     files_missed = bool(c.files_not_scanned or c.files_partly_scanned or c.source_left_out)
-    for scanner, template in CONTROLS.items():
-        for item, spec in zip(checklists[scanner], template, strict=True):
+    runs = [run for run in c.scanners if run.status != "not_applicable"]
+    finds = {s.id: s.weaknesses for s in SCANNERS}
+    for checklist in checklists:
+        framework = FRAMEWORKS[checklist.framework]
+        # What each rule, and each external scanner used in this scan, can show a problem with.
+        by_rule = [(r, {*framework.findings.get(weakness_of_rule(r.id) or r.id, ()), r.compliance_ref or ""}) for r in rules]
+        by_scanner = [(run.status, {ref for w in finds[run.id] for ref in framework.findings.get(w, ())}) for run in runs]
+        for item, control in zip(checklist.items, framework.controls, strict=True):
             if item.status == "fail":
                 continue
-            mapped = [r for r in rules if r.scanner == scanner and spec["ref_substring"] in (r.compliance_ref or "")]
+            mapped = [r for r, refs in by_rule if any(map(control.concerns, refs))]
             enabled = [r for r in mapped if r.enabled]
-            external = [
-                run.status for run in c.scanners
-                if run.status != "not_applicable"
-                and any(ref.startswith(FRAMEWORKS[scanner].prefix) and spec["ref_substring"] in ref for ref in covered[run.id])
-            ]
+            external = [status for status, refs in by_scanner if any(map(control.concerns, refs))]
             scanned = [status for status in external if status in ("completed", "partial")]
-            if not (enabled or scanned) or not c.files_scanned:
-                item.status = "not_checked"
+            if framework.ai_only and not uses_ai:
+                item.status, item.reason = "not_checked", "Clarix found no library for AI models in this application."
+            elif control.not_checked:
+                item.status, item.reason = "not_checked", control.not_checked
+            elif not c.files_scanned:
+                item.status, item.reason = "not_checked", "No file was scanned."
+            elif not (enabled or scanned):
+                item.status, item.reason = "not_checked", "The rules and scanners for it were off, missing or failed."
             elif files_missed or any(status != "completed" for status in external) or len(enabled) < len(mapped):
                 item.status = "incomplete"
             else:

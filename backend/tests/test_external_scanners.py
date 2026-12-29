@@ -12,7 +12,7 @@ from app.services import external_scanners as ext
 from app.services.analyzer import CodeAnalyzer
 from app.services.file_utils import discover_files
 from app.services.sarif import build_sarif
-from app.services.weaknesses import WEAKNESSES, merge_duplicates
+from app.services.weaknesses import merge_duplicates
 from clarix_cli.cli import main
 
 SCANNERS = {s.id: s for s in ext.SCANNERS}
@@ -53,7 +53,7 @@ def _scan(root, *names):
 
 
 def _item(report, checklist, section):
-    return next(i for i in getattr(report, f"{checklist}_checklist") if i.section == section)
+    return next(i for c in report.checklists if c.framework.startswith(f"{checklist}-") for i in c.items if i.section == section)
 
 
 def _issues(report):
@@ -71,7 +71,7 @@ def test_the_same_problem_is_reported_once_with_every_reference(tmp_path):
     assert "sec-danger-002" in issue.also_found_by
     assert issue.cwe == "CWE-78"
     assert {ref.split()[0] for ref in issue.compliance_refs} >= {"§164.312(c)(1)", "PCI-DSS", "GDPR", "SOC", "CIS"}
-    assert _item(report, "owasp", "A03:2021").status == "fail"
+    assert _item(report, "owasp", "A05:2025").status == "fail"
 
 
 def test_settings_and_comments_in_the_repository_do_not_hide_findings(tmp_path):
@@ -144,8 +144,8 @@ def test_a_missing_scanner_is_never_shown_as_clean(tmp_path):
     report = _scan(tmp_path, "gitleaks", "osv-scanner")
     assert {s.status for s in report.coverage.scanners} == {"missing"}
     assert not report.coverage.complete
-    assert _item(report, "owasp", "A06:2021").status == "not_checked"
-    assert _item(report, "owasp", "A07:2021").status == "incomplete"
+    assert _item(report, "owasp", "A03:2025").status == "not_checked"
+    assert _item(report, "owasp", "A07:2025").status == "incomplete"
 
 
 @posix
@@ -276,7 +276,7 @@ sys.exit(1)""")
     report = _scan(tmp_path, "osv-scanner")
     [issue] = _issues(report)
     assert issue.description == "django 3.2 has a known vulnerability: CVE-2021-2."
-    assert _item(report, "owasp", "A06:2021").status == "fail"
+    assert _item(report, "owasp", "A03:2025").status == "fail"
     assert _item(report, "pci", "Req 6").status == "fail"
     run = build_sarif(report)["runs"][0]
     [rule] = run["tool"]["driver"]["rules"]
@@ -305,19 +305,10 @@ def test_only_the_same_problem_is_merged():
     assert merged[0].also_found_by == ["hipaa-003"]
 
 
-def test_every_reference_belongs_to_a_checklist_entry(tmp_path):
-    (tmp_path / "a.py").write_text("x = 1\n")
-    from app.services.frameworks import CONTROLS, FRAMEWORKS
-    items = [(FRAMEWORKS[name].prefix, i["ref_substring"]) for name, template in CONTROLS.items() for i in template]
-    for weakness in WEAKNESSES.values():
-        for ref in weakness.refs:
-            assert any(ref.startswith(prefix) and text in ref for prefix, text in items), ref
-
-
 def test_a_finding_for_one_framework_does_not_count_for_another(tmp_path):
-    from app.services.frameworks import build_checklist
+    from app.services.frameworks import CURRENT, build_checklist
     issue = _found("hipaa-099", compliance_ref="§164.312(e)(1) — Transmission Security")
-    assert all(item.findings_count == 0 for item in build_checklist("pci", [issue]))
+    assert all(item.findings_count == 0 for item in build_checklist(CURRENT["pci"], [issue]).items)
 
 
 # --- choosing scanners ------------------------------------------------------------------

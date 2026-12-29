@@ -48,6 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Pre-deployment security analysis for your codebase.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    from app.services.frameworks import KEYS as frameworks
 
     # --- scan ---------------------------------------------------------------
     scan = sub.add_parser(
@@ -96,6 +97,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="External scanners to run: all, none, or a list such as bandit,gitleaks (default: SCANNERS, or all).",
     )
     scan.add_argument(
+        "--framework", action="append", default=[], choices=frameworks, metavar="NAME",
+        help="Also report on this framework: an older edition, or one for AI when Clarix finds no AI library. "
+             "The current editions of the others are always used. Repeat for more. See: clarix frameworks",
+    )
+    scan.add_argument(
         "--include-hidden", action="store_true",
         help="Include hidden files and dotfile directories (default: only programs that git tracks).",
     )
@@ -114,7 +120,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     # --- plan, compare, audit -----------------------------------------------
-    frameworks = ("hipaa", "pci", "gdpr", "soc2", "owasp", "cis")
     plan = sub.add_parser("plan", help="Turn a JSON report into a list of fix tasks, worst first.")
     plan.add_argument("report", help="JSON report from `clarix scan --format json`.")
     plan.add_argument("--framework", choices=frameworks, default=None, help="Only findings for this framework.")
@@ -201,6 +206,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--format", "-f", choices=("text", "json"), default="text",
         help="Output format (default: text).",
     )
+
+    # --- frameworks ----------------------------------------------------------
+    sub.add_parser("frameworks", help="List the compliance frameworks, with the editions that Clarix uses.")
 
     # --- scanners -----------------------------------------------------------
     sub.add_parser("scanners", help="Show which external scanners are installed, and how to add the rest.")
@@ -377,6 +385,7 @@ def _run_scan(args: argparse.Namespace) -> int:
     analyzer = CodeAnalyzer(  # CLI is static-only by design
         project=names,
         llm_client=None,
+        frameworks=args.framework,
         scanners=scanners,
         scanner_options={
             "max_file_size_kb": max_size, "timeout": settings.scanner_timeout_seconds, "exclude": args.exclude,
@@ -747,6 +756,17 @@ def _run_eval(args: argparse.Namespace) -> int:
     return EXIT_SCAN_ERROR if any(r.problems for r in results) else EXIT_OK
 
 
+def _run_frameworks() -> int:
+    from app.services.frameworks import FRAMEWORKS
+    for f in FRAMEWORKS.values():
+        print(f"{f.key:<14} {f.name}{'' if f.current else ' (older edition, only when asked for)'}"
+              f"{' (only for applications that use AI)' if f.ai_only else ''}")
+        print(f"{'':<14} {f.source}, checked on {f.checked}")
+        if f.upcoming:
+            print(f"{'':<14} Coming: {f.upcoming}")
+    return EXIT_OK
+
+
 def _run_scanners() -> int:
     from app.services.external_scanners import SCANNERS
     for s in SCANNERS:
@@ -814,6 +834,8 @@ def _run(argv: Sequence[str] | None) -> int:
         return _run_eval(args)
     if args.command == "load":
         return _run_load(args)
+    if args.command == "frameworks":
+        return _run_frameworks()
     if args.command == "scanners":
         return _run_scanners()
     if args.command == "rules":

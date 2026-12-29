@@ -1,0 +1,154 @@
+{
+ "id": "soc2-2017",
+ "family": "soc2",
+ "edition": "2017",
+ "current": true,
+ "name": "SOC 2 (2017 criteria, 2022 points of focus)",
+ "label": "SOC 2",
+ "about": "Trust Services Criteria",
+ "refs": "SOC 2",
+ "source": "https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022",
+ "checked": "2026-12-29",
+ "upcoming": "New criteria were proposed on 2026-10-28, with comments until 2027-01-15. If approved, they apply to engagements that begin on or after 2027-12-31.",
+ "disclaimer": "A SOC 2 report can only be issued by a licensed CPA firm.",
+ "controls": [
+  {
+   "section": "CC6.1",
+   "title": "Logical and Physical Access Controls",
+   "description": "Restrict logical access to authorized users; implement authentication, authorization, and access revocation.",
+   "match": "SOC 2 CC6.1"
+  },
+  {
+   "section": "CC6.3",
+   "title": "Access Provisioning and Deprovisioning",
+   "description": "Manage credentials and access rights through a formal provisioning process; remove or rotate when no longer needed.",
+   "match": "SOC 2 CC6.3"
+  },
+  {
+   "section": "CC6.6",
+   "title": "External Threats",
+   "description": "Implement controls to prevent unauthorized access from external sources including network segmentation and CORS policy.",
+   "match": "SOC 2 CC6.6"
+  },
+  {
+   "section": "CC6.7",
+   "title": "Transmission Controls",
+   "description": "Protect data in transit using encryption (TLS 1.2+) and enforce HTTPS for all production endpoints.",
+   "match": "SOC 2 CC6.7"
+  },
+  {
+   "section": "CC6.8",
+   "title": "Unauthorized or Malicious Software",
+   "description": "Prevent, detect and act on unauthorized or malicious software.",
+   "match": "SOC 2 CC6.8"
+  },
+  {
+   "section": "CC7.2",
+   "title": "System Monitoring",
+   "description": "Monitor system components for anomalies, alert on security events, and maintain operational visibility.",
+   "match": "SOC 2 CC7.2"
+  },
+  {
+   "section": "CC7.3",
+   "title": "Evaluation of Security Events",
+   "description": "Security events are evaluated to decide whether they are incidents.",
+   "match": "SOC 2 CC7.3",
+   "not_checked": "How an organization evaluates security events does not show in its code."
+  }
+ ],
+ "findings": {
+  "secret": [
+   "SOC 2 CC6.1 — Logical Access Controls"
+  ],
+  "secret-in-log": [
+   "SOC 2 CC6.1 — Logical Access Controls"
+  ],
+  "default-credential": [
+   "SOC 2 CC6.1 — Logical Access Controls"
+  ],
+  "sql-injection": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "nosql-injection": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "command-injection": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "code-injection": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "deserialization": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "xss": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "xxe": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "path-traversal": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "ssrf": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "open-redirect": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "csrf": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "tls-verification": [
+   "SOC 2 CC6.7 — Transmission Controls"
+  ],
+  "cleartext": [
+   "SOC 2 CC6.7 — Transmission Controls"
+  ],
+  "debug-mode": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "cors": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "insecure-cookie": [
+   "SOC 2 CC6.7 — Transmission Controls"
+  ],
+  "idor": [
+   "SOC 2 CC6.1 — Logical Access Controls"
+  ],
+  "missing-access-check": [
+   "SOC 2 CC6.1 — Logical Access Controls"
+  ],
+  "swallowed-exception": [
+   "SOC 2 CC7.2 — System Monitoring"
+  ],
+  "missing-audit-log": [
+   "SOC 2 CC7.2 — System Monitoring"
+  ],
+  "auth-bypass": [
+   "SOC 2 CC6.1 — Logical Access Controls"
+  ],
+  "vulnerable-dependency": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "infrastructure": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "model-output-code": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "model-output-shell": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "model-output-sql": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "model-output-html": [
+   "SOC 2 CC6.6 — External Threats"
+  ],
+  "secret-in-prompt": [
+   "SOC 2 CC6.1 — Logical Access Controls"
+  ]
+ }
+}

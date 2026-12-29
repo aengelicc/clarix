@@ -1,0 +1,120 @@
+{
+ "id": "owasp-llm-2026",
+ "family": "owasp-llm",
+ "edition": "2026",
+ "current": true,
+ "ai_only": true,
+ "name": "OWASP Top 10 for LLM Applications 2026",
+ "label": "OWASP LLM",
+ "about": "Risks of applications that use a language model",
+ "refs": "LLM\\d\\d:2026",
+ "source": "https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/",
+ "checked": "2026-12-29",
+ "upcoming": "",
+ "disclaimer": "It shows what can be read from the code. It does not attack the running application or test the model's answers.",
+ "controls": [
+  {
+   "section": "LLM01:2026",
+   "title": "Prompt Injection",
+   "description": "Text from users or from outside changes what the model does.",
+   "match": "LLM01:2026"
+  },
+  {
+   "section": "LLM02:2026",
+   "title": "Sensitive Information Disclosure",
+   "description": "Secrets or personal data reach the model, its answers or its makers.",
+   "match": "LLM02:2026"
+  },
+  {
+   "section": "LLM03:2026",
+   "title": "Excessive Agency",
+   "description": "The model can do more than it needs to, or acts without approval.",
+   "match": "LLM03:2026"
+  },
+  {
+   "section": "LLM04:2026",
+   "title": "Supply Chain",
+   "description": "Models, data or packages from others that are not pinned or checked.",
+   "match": "LLM04:2026"
+  },
+  {
+   "section": "LLM05:2026",
+   "title": "Data and Model Poisoning",
+   "description": "Training data, models or their code were tampered with.",
+   "match": "LLM05:2026"
+  },
+  {
+   "section": "LLM06:2026",
+   "title": "Unbounded Consumption",
+   "description": "Model use without limits on length, time, repetition or cost.",
+   "match": "LLM06:2026"
+  },
+  {
+   "section": "LLM07:2026",
+   "title": "Misinformation",
+   "description": "Wrong answers that people or programs rely on.",
+   "match": "LLM07:2026",
+   "not_checked": "Whether answers are right does not show in the code. Test the application with questions that have known answers."
+  },
+  {
+   "section": "LLM08:2026",
+   "title": "Hidden Context Exposure",
+   "description": "System prompts and other hidden context that hold something worth stealing.",
+   "match": "LLM08:2026"
+  },
+  {
+   "section": "LLM09:2026",
+   "title": "Vector and Embedding Weaknesses",
+   "description": "Weak access control or poisoned content in a vector database.",
+   "match": "LLM09:2026",
+   "not_checked": "Clarix has no check for vector databases yet."
+  },
+  {
+   "section": "LLM10:2026",
+   "title": "Improper Output Handling",
+   "description": "Model answers that are run, or shown as markup, without a check.",
+   "match": "LLM10:2026"
+  }
+ ],
+ "findings": {
+  "model-output-code": [
+   "LLM10:2026 — Improper Output Handling"
+  ],
+  "model-output-shell": [
+   "LLM10:2026 — Improper Output Handling"
+  ],
+  "model-output-sql": [
+   "LLM10:2026 — Improper Output Handling"
+  ],
+  "model-output-html": [
+   "LLM10:2026 — Improper Output Handling"
+  ],
+  "text-in-system-prompt": [
+   "LLM01:2026 — Prompt Injection"
+  ],
+  "secret-in-prompt": [
+   "LLM02:2026 — Sensitive Information Disclosure",
+   "LLM08:2026 — Hidden Context Exposure"
+  ],
+  "tool-without-approval": [
+   "LLM03:2026 — Excessive Agency"
+  ],
+  "model-decides": [
+   "LLM03:2026 — Excessive Agency"
+  ],
+  "unlimited-model-use": [
+   "LLM06:2026 — Unbounded Consumption"
+  ],
+  "unpinned-model": [
+   "LLM04:2026 — Supply Chain",
+   "LLM05:2026 — Data and Model Poisoning"
+  ],
+  "model-code-trusted": [
+   "LLM04:2026 — Supply Chain",
+   "LLM05:2026 — Data and Model Poisoning"
+  ],
+  "vulnerable-dependency": [
+   "LLM04:2026 — Supply Chain"
+  ]
+ }
+}

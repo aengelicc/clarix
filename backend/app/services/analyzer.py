@@ -32,12 +32,12 @@ from app.services.external_scanners import Scanner, run_scanners
 from app.services.file_utils import CODE_EXTENSIONS, Discovery, count_lines, estimate_tokens, read_file_content
 from app.services.fp_store import find_mark, hash_description
 from app.services.framework_prompts import get_framework_block
-from app.services.frameworks import CONTROLS, FRAMEWORKS, build_checklist
+from app.services.frameworks import add_refs, build_checklist, to_scan
 from app.services.llm import SYNTHESIS_FILE_LIMIT, AIReplyError, LLMClient, ReplyCutOff
 from app.services.sarif import CLARIX_VERSION
 from app.services.scanner_common import scan_rules, track_file_scan
 from app.services.security import check_dependencies
-from app.services.weaknesses import SEVERITY_POLICY, merge_duplicates
+from app.services.weaknesses import HOLDS_SECRET, SEVERITY_POLICY, merge_duplicates
 
 # Stop AI review after this many failed calls in a row (bad key, provider down).
 _MAX_CONSECUTIVE_AI_FAILURES = 5
@@ -208,12 +208,14 @@ class CodeAnalyzer:
         uses: dict[str, list[str]] = {}
         routes: list[WebRoute] = []
         design: DesignReview | None = None
+        ai_libraries: list[str] = []
         if self.scanners:
             results = run_scanners(
                 repo_path, self.scanners, cancel=self.cancel_event, on_progress=on_progress, **self.scanner_options,
             )
             coverage.scanners, given_to_scanners, code_map = results.runs, results.files, results.code_map
             uses, routes, design = results.uses, results.routes, results.design_review
+            ai_libraries = results.ai_libraries
             self._check_cancel()
             for issue in results.issues:
                 external.setdefault(issue.file, []).append(issue)
@@ -269,9 +271,11 @@ class CodeAnalyzer:
         # Tests and documentation often hold insecure code on purpose.
         app_issues = [i for i in all_issues if i.area == "app"]
         score = risk_score(app_issues)
-        checklists = {key: build_checklist(key, app_issues) for key in CONTROLS}
+        frameworks = to_scan(self.frameworks, bool(ai_libraries))
+        add_refs([*all_issues, *(s.issue for s in coverage.suppressed)], frameworks)
+        checklists = [build_checklist(framework, app_issues) for framework in frameworks]
         finish_coverage(coverage, file_analyses, discovery)
-        apply_coverage_to_checklists(coverage, checklists)
+        apply_coverage_to_checklists(coverage, checklists, bool(ai_libraries))
 
         proj_issues = list(repo_issues)
         for pi in synthesis.get("project_level_issues") or []:
@@ -317,7 +321,8 @@ class CodeAnalyzer:
             file_analyses=file_analyses,
             project_level_issues=proj_issues,
             security_findings=[i for i in all_issues if i.category == Category.SECURITY],
-            **{f"{key}_checklist": entries for key, entries in checklists.items()},
+            checklists=checklists,
+            ai_libraries=ai_libraries,
             coverage=coverage,
             code_map=code_map,
             design_review=design,
@@ -335,7 +340,7 @@ class CodeAnalyzer:
                 "ai_prompt": ai_review.PROMPT_VERSION if mode == "per_file" else None,
                 "frameworks": self.frameworks,
                 "clarix_version": CLARIX_VERSION,
-                "framework_editions": {key: framework.name for key, framework in FRAMEWORKS.items()},
+                "framework_editions": {framework.key: framework.name for framework in frameworks},
                 "rules_version": rules_version(),
                 "severity_policy": SEVERITY_POLICY,
                 "file_types": sorted(CODE_EXTENSIONS),
@@ -381,7 +386,7 @@ class CodeAnalyzer:
                 ))
             issues = merge_duplicates(found + external.pop(rel_path.as_posix(), []))
             lines = content.splitlines()
-            secrets = {i.line for i in issues if i.weakness == "secret"}
+            secrets = {i.line for i in issues if i.weakness in HOLDS_SECRET}
             for issue in issues:
                 if not issue.line or issue.line > len(lines):
                     continue
