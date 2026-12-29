@@ -359,6 +359,9 @@ def test_plan_fix_rescan_and_report(client, repo, monkeypatch):
     assert page.headers["content-disposition"].startswith("attachment")
     assert "Fixed since the earlier scan" in page.text
     assert client.get(f"/api/scans/{second}/audit-report", params={"framework": "x"}).status_code == 400
+    for name, start in (("pdf", b"%PDF"), ("docx", b"PK")):
+        file = client.get(f"/api/scans/{second}/audit-report", params={"format": name, "detail": "all"})
+        assert file.content.startswith(start) and file.headers["content-disposition"].endswith(f'clarix-report.{name}"')
     assert client.get(f"/api/scans/{second}/comparison", params={"baseline": "x"}).status_code == 404
 
     client.delete(f"/api/scans/{first}")

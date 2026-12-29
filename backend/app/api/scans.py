@@ -17,7 +17,7 @@ from app.core.models import (
     RescanRequest,
     ScanSummary,
 )
-from app.services import fp_store, history, load_jobs, projects, scans
+from app.services import fp_store, history, load_jobs, projects, report_files, scans
 from app.services.ai_review import (
     AIModel,
     AIReviewEstimate,
@@ -28,7 +28,6 @@ from app.services.ai_review import (
     estimate_resume,
     models,
 )
-from app.services.audit_report import build_audit_report
 from app.services.compare import Comparison, compare, findings, load_report
 from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
 from app.services.load_test import LOCAL_HOSTS, LoadTestError, LoadTestRequest, check_hosts, hosts_from_settings
@@ -295,19 +294,23 @@ def get_comparison(scan_id: str, baseline: str | None = None):
 
 
 @router.get("/scans/{scan_id}/audit-report")
-def get_audit_report(scan_id: str, baseline: str | None = None, framework: str | None = None):
-    """A single HTML file for an auditor, for one framework or all of them."""
+def get_audit_report(scan_id: str, baseline: str | None = None, framework: str | None = None, format: report_files.ReportFormat = "html",
+                     detail: report_files.Detail = "serious"):
+    """The report on a scan as one file, for one framework or all of them.
+
+    HTML is for an auditor. PDF and Word start with a page for people who decide, and take `detail`.
+    """
     report = _report(scan_id)
     comparison = _compare(scan_id, report, baseline)
     try:
         saved = scans.get_report(scan_id) or ""
-        page = build_audit_report(report, comparison, framework, hashlib.sha256(saved.encode()).hexdigest(),
-                                  load_jobs.latest_result(_source(scan_id)))
+        file = report_files.write_report(format, report, comparison, framework, detail,
+                                         hashlib.sha256(saved.encode()).hexdigest(), load_jobs.latest_result(_source(scan_id)))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return Response(
-        content=page, media_type="text/html; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="clarix-audit-report.html"',
+        content=file, media_type=report_files.MEDIA_TYPES[format],
+        headers={"Content-Disposition": f'attachment; filename="clarix-{"audit-" if format == "html" else ""}report.{format}"',
                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"},
     )
 
