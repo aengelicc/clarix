@@ -1,4 +1,4 @@
-"""Paying customers back, all at once or in parts."""
+"""Paying customers back, all at once or in parts. The shop runs as one process."""
 import threading
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -34,7 +34,11 @@ def parse_amount(text):
 
 
 def refund(order, text, clerk, provider):
-    """Pay back a part of an order. The provider pays from the account of the shop, and does not know the order."""
+    """Pay back a part of an order. The provider pays from the account of the shop, and does not know the order.
+
+    A refund counts before the money is sent. If the answer of the provider is lost, it keeps counting, and a
+    person looks up what became of it.
+    """
     if not clerk.may_refund:
         raise PermissionError("You cannot make refunds.")
     amount = parse_amount(text)
@@ -43,8 +47,8 @@ def refund(order, text, clerk, provider):
             raise RefundError("The amount has to be more than zero.")
         if amount > order.paid:
             raise RefundError("The amount is more than what can be paid back.")
-        provider.pay_out(order.id, amount, order.currency)
         order.refunds.append(amount)
+        provider.pay_out(order.id, amount, order.currency)
     return amount
 
 

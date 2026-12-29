@@ -64,20 +64,21 @@ class SampleResult(BaseModel):
 
 
 class Counting(LLMClient):
-    """Sends nothing. Counts what would be sent, to estimate the cost."""
+    """Sends nothing. Counts what would be sent, to estimate the cost. The reply to a prompt is saved, so it is sent once."""
 
-    def __init__(self, provider: str, model: str, deep_model: str | None = None):
+    def __init__(self, provider: str, model: str):
         super().__init__(provider, "not used", model)
         self.sent = self.tokens = 0
-        if deep_model:
-            self.deep = Counting(provider, deep_model)
+        self._seen: set[tuple[str, str]] = set()
 
     def _init_client(self) -> None:
         pass
 
     def _call_llm(self, system_prompt: str, user_prompt: str) -> str:
-        self.sent += 1
-        self.tokens += estimate_tokens(system_prompt + user_prompt)
+        if (system_prompt, user_prompt) not in self._seen:
+            self._seen.add((system_prompt, user_prompt))
+            self.sent += 1
+            self.tokens += estimate_tokens(system_prompt + user_prompt)
         return '{"issues": [], "answers": [], "summary": "", "project_level_issues": [], "overall_assessment": "None."}'
 
 
@@ -120,17 +121,17 @@ def _about(issue: Issue, folder: Path, expected: Expected) -> bool:
 
 
 def estimate(root: Path, provider: str, model: str, deep_model: str | None = None) -> tuple[int, float | None]:
-    """(requests, dollars) for all samples. Serious findings get one more request each."""
-    llm = Counting(provider, model, deep_model)
-    count = 0
-    for _, bad, folder, _ in samples(root):
+    """(requests, dollars) for all samples. Serious findings get a second look, which was about two requests for each folder."""
+    deeper = Counting(provider, deep_model or model)
+    llm = Counting(provider, model)
+    llm.deep = deeper  # also with one model, because its deeper checks get longer replies
+    for _, _, folder, _ in samples(root):
         scan(folder, llm)
-        count += bad  # the second look at the finding that is expected
-    last = llm.deep if isinstance(llm.deep, Counting) else llm
-    last.sent += count
-    last.tokens += count * 1500
-    clients = [llm] if last is llm else [llm, last]
-    return sum(c.sent for c in clients), ai_review.add_costs(ai_review.estimated_cost(c.model, c.tokens, c.sent) for c in clients)
+        deeper.sent += 2
+        deeper.tokens += 2 * 1500
+    return llm.sent + deeper.sent, ai_review.add_costs([
+        ai_review.estimated_cost(llm.model, llm.tokens, llm.sent),
+        ai_review.estimated_cost(deeper.model, deeper.tokens, deeper.sent, deeper=True)])
 
 
 def run(root: Path, llm: LLMClient, on_result: Callable[[SampleResult], None] = lambda _: None) -> list[SampleResult]:

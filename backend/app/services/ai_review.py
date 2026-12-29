@@ -88,20 +88,23 @@ def cost(model: str, input_tokens: float, output_tokens: float) -> float | None:
     return (input_tokens * prices[0] + output_tokens * prices[1]) / 1e6 if prices else None
 
 
-def _reply_tokens(model: str, tokens: float, requests: int) -> float:
-    """For one reply, on average. A short file gets a short reply.
+def _reply_tokens(model: str, tokens: float, requests: int, deeper: bool = False) -> float:
+    """For one reply, on average. A short file gets a short reply. `deeper` is for the checks that need more than one file.
 
-    Fits the two runs that were measured, both with prompts of 760 tokens on average:
-    530 tokens a reply with Claude Sonnet 5.6, and 1,600 with Claude Haiku 5.5, which thought longer.
+    Fits the runs that were measured on 2026-12-28 with prompts of 750 to 950 tokens on average. Claude Sonnet 5.6
+    wrote about 530 tokens for a file and 850 for a deeper check. Claude Haiku 5.5 wrote 1,500 to 1,900, because it
+    thought longer. Other new models are taken to be like Sonnet.
     """
     least, share, most = _REPLY_TOKENS
     reply = min(least + share * tokens / max(requests, 1), most) * (1.5 if _is_new(model) else 1)
-    return reply + (1100 if model.startswith("claude-haiku-5") else 0)
+    if model.startswith("claude-haiku-5"):
+        return reply + 1100
+    return reply + (300 if deeper and _is_new(model) else 0)
 
 
-def estimated_cost(model: str, tokens: float, requests: int) -> float | None:
+def estimated_cost(model: str, tokens: float, requests: int, deeper: bool = False) -> float | None:
     """For requests that estimate_tokens() counted `tokens` for."""
-    return cost(model, tokens * (1.3 if _is_new(model) else 1), requests * _reply_tokens(model, tokens, requests))
+    return cost(model, tokens * (1.3 if _is_new(model) else 1), requests * _reply_tokens(model, tokens, requests, deeper))
 
 
 def describe_models(metadata: dict[str, Any]) -> str:
@@ -346,10 +349,11 @@ def estimate(report: ProjectReport, provider: str, default_model: str, default_d
     if ai and not used and ran:  # a report from before two models could share the work
         used[ran] = AIModelUsage(model=ran, requests=ai.requests, output_tokens=ai.output_tokens)
 
-    def part(model: str, tokens: float, requests: int) -> tuple[int, float, float]:
+    def part(model: str, tokens: float, requests: int, deeper: bool = False) -> tuple[int, float, float]:
         """(requests, input tokens, output tokens) for one of the models."""
         measured = used.get(model)
-        reply = measured.output_tokens / measured.requests if measured and measured.requests >= 10 else _reply_tokens(model, tokens, requests)
+        reply = measured.output_tokens / measured.requests if measured and measured.requests >= 10 else _reply_tokens(
+            model, tokens, requests, deeper)
         return requests, tokens * (1.3 if _is_new(model) else 1), requests * reply
 
     each = _PROMPT_TOKENS + (settings.cross_file_context_max_tokens if settings.cross_file_context_enabled else 0)
@@ -362,7 +366,7 @@ def estimate(report: ProjectReport, provider: str, default_model: str, default_d
         requests = sum(-(-fa.token_count // settings.max_file_tokens) for fa in rest)
         across = [*topics, *looks] if current else [*topics, *looks] or [settings.topic_review_tokens] * _TOPICS
         parts = [(choice.model, *part(choice.model, sum(fa.token_count for fa in rest) * _LINE_NUMBERS_AND_CODE + requests * each, requests)),
-                 (deep, *part(deep, sum(tokens + _PROMPT_TOKENS for tokens in across), len(across)))]
+                 (deep, *part(deep, sum(tokens + _PROMPT_TOKENS for tokens in across), len(across), deeper=True))]
         options.append(AIReviewOption(
             **choice.model_dump(), current=current, files=len(rest), requests=sum(p[1] for p in parts),
             input_tokens=round(sum(p[2] for p in parts)), output_tokens=round(sum(p[3] for p in parts)),

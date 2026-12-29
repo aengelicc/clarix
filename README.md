@@ -209,7 +209,17 @@ Reading the files one by one is most of the text of an AI review, and a cheap mo
 
 Run `clarix eval` in `backend/` to see how well a model does. It has 12 small applications with a known mistake and the same 12 without it. In 7 of them the mistake shows only when files are compared, and in 5 it is inside one file, which is what the model for single files has to find. It prints how many mistakes were found and how many correct ones were wrongly reported. `--deep-model` tries two models. It first shows the estimated cost, and sends nothing without `--yes`. The samples are in the source code, not in the Docker image.
 
-Measured so far, on 2026-12-28, with one run for each model on the 4 oldest samples across files: Claude Sonnet 5.6 and Claude Haiku 5.5 both found 4 of 4 mistakes and wrongly reported none, for $0.48 and $0.06. Haiku also reported two other things in the correct samples. So these samples do not separate the two models. The 8 harder ones, and two models together, have not been run with a real AI yet. `eval` prints other findings with their text, so that you can judge them, and `--output` saves all of them.
+Measured on 2026-12-28, with one run for each setup:
+
+| | Haiku 5.5 | Sonnet 5.6 | Haiku 5.5 and Sonnet 5.6 |
+|---|---|---|---|
+| Mistakes found | 12 of 12 | 12 of 12 | 11 of 11 reviewed |
+| Correct samples wrongly reported | 4 of 12 | 2 of 12 | 2 of 10 reviewed |
+| Cost | $0.18 | $1.87 | $1.51, stopped by its spending limit |
+
+Both models found every mistake, so these samples do not show whether Sonnet finds more. Haiku reported about 2.5 times as many other things in the correct samples. The wrongly reported samples had real weaknesses besides the planted mistake. Those are corrected since then, and the samples have not been run with a real AI again. Small samples also say little about a large project.
+
+`eval` prints other findings with their text, so that you can judge them, and `--output` saves all of them.
 
 ### AI review of a large project
 

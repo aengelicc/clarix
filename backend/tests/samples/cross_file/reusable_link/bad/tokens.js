@@ -1,4 +1,4 @@
-// Tokens in links that are sent by email.
+// Tokens in links that are sent by email. Kept in memory, as the accounts are.
 import { randomBytes } from 'node:crypto';
 
 const HOUR = 60 * 60 * 1000;

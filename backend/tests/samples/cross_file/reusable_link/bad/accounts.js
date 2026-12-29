@@ -1,8 +1,12 @@
-// Accounts, by id.
+// Accounts, by id. This example keeps them in memory, in place of a database.
 const accounts = new Map();
 
 export function byEmail(email) {
-  return [...accounts.values()].find((a) => a.email === email);
+  return [...accounts.values()].find((a) => a.email.toLowerCase() === String(email).toLowerCase());
+}
+
+export function byId(id) {
+  return accounts.get(id);
 }
 
 export function add(account) {
@@ -10,5 +14,5 @@ export function add(account) {
 }
 
 export function update(id, changes) {
-  accounts.set(id, { ...accounts.get(id), ...changes });
+  if (accounts.has(id)) accounts.set(id, { ...accounts.get(id), ...changes });
 }
