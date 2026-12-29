@@ -33,7 +33,7 @@ RUN pip install --no-cache-dir -c constraints.txt -c app/data/scanners/python/re
 # The two images below are named there as well (app/data/scanners/images).
 FROM ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f AS gitleaks
 FROM ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 AS osv-scanner
-FROM golang:1.25 AS vegeta
+FROM golang:1.27 AS vegeta
 WORKDIR /build
 COPY app/data/scanners/vegeta/go.mod app/data/scanners/vegeta/go.sum ./
 RUN CGO_ENABLED=0 go install github.com/tsenart/vegeta/v12
