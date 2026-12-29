@@ -1,5 +1,5 @@
 name: 'Clarix Security Scan'
-description: 'Run Clarix static analysis and produce a SARIF file. Uploading to GitHub Code Scanning and posting a PR comment are the caller's responsibility.'
+description: "Run Clarix static analysis and produce a SARIF file. Uploading to GitHub Code Scanning and posting a PR comment are the caller's responsibility."
 branding:
   icon: 'shield'
   color: 'red'

@@ -139,6 +139,12 @@ def test_a_scanner_version_is_written_down_once_and_dependabot_raises_it():
         assert folder.name == "images" or f"app/data/scanners/{folder.name}/" in dockerfile
 
 
+def test_github_can_read_its_files():
+    """Dependabot leaves out every GitHub Action when one of these is broken."""
+    files = list((Path(__file__).parent.parent.parent / ".github").rglob("*.yml"))
+    assert files and all(yaml.safe_load(f.read_text(encoding="utf-8")) for f in files)
+
+
 def test_the_app_looks_once_a_day_and_only_when_allowed(monkeypatch):
     asked = []
     monkeypatch.setattr(updates, "_read", _web(asked, top10_owasp_org="OWASP Top 10:2029"))
