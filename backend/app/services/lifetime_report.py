@@ -24,7 +24,7 @@ MEDIA_TYPES: dict[str, str] = {
 }
 
 EVENT_NAMES = {
-    "opened": "Found", "unconfirmed": "Not confirmed as fixed", "fixed": "Fixed", "reopened": "Reopened",
+    "opened": "Found", "unconfirmed": "Not confirmed as fixed", "duplicate": "Merged into another finding", "fixed": "Fixed", "reopened": "Reopened",
     "false_positive": "False positive", "accepted_risk": "Accepted risk", "not_applicable": "Not applicable", "note": "Note",
 }
 _WORST_FIRST = list(reversed(SEVERITY_ORDER))
@@ -97,6 +97,7 @@ def _blocks(life: Lifetime) -> list[_Block]:
             ("Accepted risks", str(s.accepted_risk)),
             ("False positives", str(s.false_positive)),
             ("Not applicable", str(s.not_applicable)),
+            ("Merged into another finding, not counted above", str(s.duplicate)),
         ]),
         _Text(f"Not counted above: {_plural(s.open_elsewhere, 'open finding')} in tests and documentation, and "
               f"{_plural(s.open_quality, 'open finding')} about speed and structure."),

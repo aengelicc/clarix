@@ -134,6 +134,7 @@ class OldFindingAnswer(BaseModel):
     answer: Literal["present", "gone", "unsure"]
     reason: str = ""
     line: int | None = None
+    same_as: str = ""  # the description of a finding of this scan, in the same file, that is the same problem
 
 
 class AIModelUsage(BaseModel):

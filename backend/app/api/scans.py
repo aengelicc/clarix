@@ -18,7 +18,15 @@ from app.core.models import (
     ScanSummary,
 )
 from app.services import fp_store, history, load_jobs, projects, scans
-from app.services.ai_review import AIModel, AIReviewEstimate, RescanEstimate, estimate, estimate_rescan, models
+from app.services.ai_review import (
+    AIModel,
+    AIReviewEstimate,
+    RescanEstimate,
+    add_costs,
+    estimate,
+    estimate_rescan,
+    models,
+)
 from app.services.audit_report import build_audit_report
 from app.services.compare import Comparison, compare, findings, load_report
 from app.services.fix_plan import FixPlan, add_ai_steps, build_plan, plan_markdown
@@ -32,6 +40,7 @@ from app.services.pipeline import (
     server_deep_model,
     server_model,
 )
+from app.services.topic_review import OldFinding, estimate_old_check
 
 router = APIRouter()
 
@@ -128,6 +137,17 @@ def rescan(scan_id: str, body: RescanRequest, http_request: Request):
     return start_scan(request.model_copy(update=changes), http_request)
 
 
+def _open_ai_findings(scan_id: str) -> list[OldFinding]:
+    scan = scans.get(scan_id)
+    return history.open_ai_findings(scan.project_id) if scan and scan.project_id and settings.cross_file_review_enabled else []
+
+
+def _old_check(report: ProjectReport, old: list[OldFinding], model: str) -> tuple[int, int, float | None]:
+    """At most what checking the open AI findings of the project takes: (findings, requests, cost)."""
+    files = {fa.file_path.replace("\\", "/"): fa.token_count for fa in report.file_analyses if fa.analyzed}
+    return estimate_old_check(files, old, model, settings.old_findings_max, settings.old_findings_max_cost_usd)
+
+
 @router.get("/scans/{scan_id}/rescan", response_model=RescanEstimate)
 def estimate_scanning_again(scan_id: str):
     """Whether scanning again uses the AI, and what it can cost. Costs nothing."""
@@ -138,8 +158,15 @@ def estimate_scanning_again(scan_id: str):
         return RescanEstimate(uses_ai=False)
     provider = (request.llm_provider or settings.llm_provider).lower()
     text = scans.get_report(scan_id)
-    return estimate_rescan(load_report(text) if text else None, request, provider,
-                           *choose_models(provider, request.llm_model, request.llm_deep_model))
+    report = load_report(text) if text else None
+    model, deep_model = choose_models(provider, request.llm_model, request.llm_deep_model)
+    found = estimate_rescan(report, request, provider, model, deep_model)
+    if report and request.analysis_mode != "bundle" and found.requests:
+        found.old_findings, requests, found.old_findings_cost_usd = _old_check(
+            report, _open_ai_findings(scan_id), model)
+        found.requests += requests
+        found.cost_usd = add_costs([found.cost_usd, found.old_findings_cost_usd])
+    return found
 
 
 @router.get("/ai-models", response_model=list[AIModel])
@@ -152,7 +179,15 @@ def list_ai_models(provider: Literal["anthropic", "openai"]):
 def estimate_ai_review(scan_id: str, provider: Literal["anthropic", "openai"] | None = None):
     """What it takes to have an AI review the application code that it has not reviewed yet. Costs nothing."""
     name = provider or ("anthropic" if settings.llm_provider.lower() == "anthropic" else "openai")
-    return estimate(_report(scan_id), name, server_model(name), server_deep_model(name))
+    report = _report(scan_id)
+    found = estimate(report, name, server_model(name), server_deep_model(name))
+    old = _open_ai_findings(scan_id)
+    for option in found.options:
+        if option.requests:
+            option.old_findings, requests, amount = _old_check(report, old, option.model)
+            option.requests += requests
+            option.cost_usd = add_costs([option.cost_usd, amount])
+    return found
 
 
 @router.post("/scans/{scan_id}/ai-review", response_model=ScanSummary, status_code=202)

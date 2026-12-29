@@ -28,6 +28,10 @@ from pydantic import BaseModel, Field
 from app.core.models import SEVERITY_ORDER, Issue, ProjectReport, SuppressedFinding
 from app.services import database, fp_store, projects, rules_store
 from app.services.compare import (
+    AI_SAYS_GONE,
+    AI_TAKES_BACK,
+    CONFIRM_FIX,
+    SAME_PROBLEM,
     Coverage,
     Matcher,
     findings,
@@ -42,7 +46,7 @@ from app.services.topic_review import OldFinding
 
 log = logging.getLogger(__name__)
 
-State = Literal["open", "unconfirmed", "fixed", "false_positive", "accepted_risk", "not_applicable"]
+State = Literal["open", "unconfirmed", "fixed", "false_positive", "accepted_risk", "not_applicable", "duplicate"]
 Decision = Literal["false_positive", "accepted_risk", "not_applicable", "fixed", "reopened", "note"]
 
 NOT_A_PROBLEM = ("false_positive", "not_applicable")
@@ -75,6 +79,9 @@ class Finding:
     file_sha256: str | None = None
     until: str | None = None
     by_mark: bool = False  # a false-positive mark hides it from scans
+    checked_sha256: str | None = None  # of the file when the AI last looked for an AI finding
+    same_as: str | None = None  # the id of the finding that stands for this duplicate
+    separate: bool = False  # a person said that it is no duplicate
 
     def state_on(self, day: str) -> str:
         """The state on a day such as 2026-12-28. An accepted risk is open again after its last day."""
@@ -162,7 +169,7 @@ def _evidence(report: ProjectReport) -> bytes:
         coverage=report.coverage.model_copy(update={
             "suppressed": [s.model_copy(update={"issue": _pare(s.issue), "reason": redact(s.reason)}) for s in report.coverage.suppressed],
             "ai": report.coverage.ai.model_copy(update={"old_findings": [
-                o.model_copy(update={"description": redact(o.description), "reason": redact(o.reason)})
+                o.model_copy(update={"description": redact(o.description), "reason": redact(o.reason), "same_as": redact(o.same_as)})
                 for o in report.coverage.ai.old_findings]})}),
         metadata=report.metadata, generated_at=report.generated_at,
     )
@@ -267,10 +274,23 @@ class Ledger:
         moved, left = self._pair_moved([f for f in fixed if f.id not in matched], left, scan)
         pairs += moved
 
+        # When the words of a duplicate are reported and not those of the finding that stands for it, that one was seen.
+        paired = {f.id for f, _ in pairs}
+        for n, (finding, issue) in enumerate(pairs):
+            if finding.state == "duplicate" and id(issue) not in hidden and (kept := self._stands_for(finding)) and kept.id not in paired:
+                pairs[n] = (kept, issue)
+                paired.add(kept.id)
+                alive = [f for f in alive if f.id != kept.id]
+
         for finding, issue in pairs:
             self._seen(finding, issue, scan, hidden.get(id(issue)), positions[id(issue)])
+        news = {path_of(i) for i in left if i.source == "llm"}
+        doubles = []
         for finding in alive:
-            self._missing(finding, scan)
+            if finding.state in ("open", "unconfirmed") and not finding.separate and (same := scan.coverage.same_problem(finding.issue)):
+                doubles.append((finding, same))
+            else:
+                self._missing(finding, scan, path_of(finding.issue) in news)
         for issue in left:
             reason = why_maybe_not_new(issue, previous.report, previous.coverage, scan.rules_run) if previous else ""
             finding = Finding(id=str(uuid.uuid4()), issue=issue, state="open", first_seen=scan.at, last_seen=scan.at,
@@ -280,6 +300,30 @@ class Ledger:
             self._add(finding, scan, "opened", position=positions[id(issue)], reason=reason)
             if id(issue) in hidden:
                 self._hide(finding, scan, hidden[id(issue)])
+        reported = {(path_of(f.issue), f.issue.description): f for f in self.findings
+                    if doubles and f.last_scan == scan.id and f.issue.source == "llm" and f.state == "open"}
+        for finding, same in doubles:
+            if kept := reported.get((path_of(finding.issue), same)):
+                self._merge(finding, kept, scan)
+            else:
+                finding.state, finding.checked_sha256 = "unconfirmed", scan.sha256.get(path_of(finding.issue))
+                self._add(finding, scan, "unconfirmed", reason=f"The AI says that this is the same problem as one that was set aside: {same}")
+
+    def _stands_for(self, finding: Finding) -> Finding | None:
+        by_id = {f.id: f for f in self.findings}
+        seen: set[str] = set()
+        while finding.state == "duplicate" and finding.same_as in by_id and finding.id not in seen:
+            seen.add(finding.id)
+            finding = by_id[finding.same_as]
+        return None if finding.state == "duplicate" else finding
+
+    def _merge(self, finding: Finding, kept: Finding, scan: _Scan) -> None:
+        """Nothing is fixed by this: the problem stays open, as one finding, since the first time that it was seen."""
+        finding.state, finding.same_as = "duplicate", kept.id
+        finding.checked_sha256 = scan.sha256.get(path_of(finding.issue))
+        self._add(finding, scan, "duplicate", reason=f"{SAME_PROBLEM}: {kept.issue.description}")
+        if finding.first_seen < kept.first_seen:
+            kept.first_seen = finding.first_seen
 
     def _add(self, finding: Finding, scan: _Scan, event: str, **details: Any) -> None:
         issue = finding.issue
@@ -290,7 +334,7 @@ class Ledger:
         finding.rules = {r: scan.rules_run[r] for r in [issue.rule_id or "", *issue.also_found_by] if r in scan.rules_run}
         external = [r for r in [issue.rule_id or "", *issue.also_found_by] if ":" in r]
         finding.scanners = list(dict.fromkeys([*finding.scanners, *external]))
-        finding.file_sha256 = scan.sha256.get(path_of(issue))
+        finding.file_sha256 = finding.checked_sha256 = scan.sha256.get(path_of(issue))
 
     def _hide(self, finding: Finding, scan: _Scan, mark: SuppressedFinding) -> None:
         finding.state, finding.by_mark, finding.until = "false_positive", True, None
@@ -325,8 +369,9 @@ class Ledger:
                 finding.state = "open"
             self._add(finding, scan, "seen", position=position, reason=moved)
 
-    def _missing(self, finding: Finding, scan: _Scan) -> None:
-        if finding.state in NOT_A_PROBLEM:
+    def _missing(self, finding: Finding, scan: _Scan, news: bool) -> None:
+        """`news` is whether the AI reported something in its file that was not known. That can be the same problem."""
+        if finding.state in NOT_A_PROBLEM or finding.state == "duplicate":
             return  # there was nothing to fix
         issue = finding.issue
         path, sha256 = path_of(issue), finding.file_sha256
@@ -339,15 +384,20 @@ class Ledger:
             if new_path:
                 prefix = f"The file moved from {path} to {new_path}. "
                 issue = issue.model_copy(update={"file": new_path})
+        unchanged = issue.source == "llm" and sha256 is not None and scan.sha256.get(path_of(issue)) == sha256
+        checked = None
         if answer := scan.coverage.ai_answer(finding.issue):
-            reason: str | None = answer
-        elif issue.source == "llm" and sha256 and scan.sha256.get(path_of(issue)) == sha256:
+            reason: str | None = answer.replace(AI_SAYS_GONE, AI_TAKES_BACK).replace(CONFIRM_FIX, "") if unchanged else answer
+            checked = scan.sha256.get(path_of(issue))
+        elif unchanged and not prefix and (not news or finding.separate):
+            return  # nothing happened to it, so it stays what it was
+        elif unchanged:
             reason = "The AI did not report this again, but the file has not changed."
         else:
             reason = scan.coverage.why_not_checked(issue.model_copy(update={"also_found_by": by[1:]}), finding.rules)
         if reason:
             if finding.state != "accepted_risk":
-                finding.issue, finding.state = issue, "unconfirmed"
+                finding.issue, finding.state, finding.checked_sha256 = issue, "unconfirmed", checked
                 self._add(finding, scan, "unconfirmed", reason=prefix + reason)
             return
         if not prefix and scan.report.coverage and scan.report.coverage.earlier_files.get(path) == "gone":
@@ -362,8 +412,9 @@ class Ledger:
     def decide(self, finding: Finding, event: Event) -> None:
         """Apply what a person decided."""
         if event.event != "note":
+            finding.separate = finding.separate or finding.state == "duplicate" and event.event == "reopened"
+            finding.until, finding.by_mark, finding.same_as = event.until, event.by_mark, None
             finding.state = "open" if event.event == "reopened" else event.event
-            finding.until, finding.by_mark = event.until, event.by_mark
         event.finding = finding
         self.events.append(event)
 
@@ -394,11 +445,12 @@ def _write(db: sqlite3.Connection, project_id: str, changed: Iterable[Finding], 
         "INSERT INTO findings (id, project_id, file, kind, line_hash, description, severity, state, first_seen, last_seen, details) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET file = excluded.file, kind = excluded.kind, "
         "line_hash = excluded.line_hash, description = excluded.description, severity = excluded.severity, "
-        "state = excluded.state, last_seen = excluded.last_seen, details = excluded.details",
+        "state = excluded.state, first_seen = excluded.first_seen, last_seen = excluded.last_seen, details = excluded.details",
         [(f.id, project_id, path_of(f.issue), "/".join(str(k) for k in kind_of(f.issue)), f.issue.line_hash,
           f.issue.description, f.issue.severity.value, f.state, f.first_seen, f.last_seen,
           json.dumps({"issue": f.issue.model_dump(mode="json", exclude_defaults=True), "last_scan": f.last_scan, "rules": f.rules,
-                      "scanners": f.scanners, "file_sha256": f.file_sha256, "until": f.until, "by_mark": f.by_mark}))
+                      "scanners": f.scanners, "file_sha256": f.file_sha256, "until": f.until, "by_mark": f.by_mark,
+                      "checked_sha256": f.checked_sha256, "same_as": f.same_as, "separate": f.separate}))
          for f in changed])
     db.executemany(
         "INSERT INTO finding_events (finding_id, history_scan_id, position, at, event, severity, line, reason, person, owner, "
@@ -430,7 +482,9 @@ def record(db: sqlite3.Connection, project_id: str, scan_id: str, report: Projec
     load = _loader(db)
     ledger = Ledger(findings_in(db, project_id), load)
     ledger.observe(load(row_id), load(last["id"]) if last else None)
-    _write(db, project_id, {e.finding.id: e.finding for e in ledger.events}.values(), ledger.events)
+    changed = {e.finding.id: e.finding for e in ledger.events}
+    # One that a duplicate went into was reported too, so it is among these with its new first date.
+    _write(db, project_id, changed.values(), ledger.events)
     return True
 
 
@@ -475,6 +529,7 @@ def _rebuild(db: sqlite3.Connection, project_id: str) -> None:
 
     # The finding keeps the id it was first known by. Two that turn out to be one keep the first.
     used: set[str] = set()
+    kept_for = [(f, next(k for k in ledger.findings if k.id == f.same_as)) for f in ledger.findings if f.same_as]
     places_of: dict[str, list[tuple[int | None, int | None]]] = defaultdict(list)
     for place, finding in at_place.items():
         places_of[finding.id].append(place)
@@ -483,6 +538,8 @@ def _rebuild(db: sqlite3.Connection, project_id: str) -> None:
         if known:
             finding.id = known[0]
             used.add(known[0])
+    for finding, kept in kept_for:
+        finding.same_as = kept.id
     db.execute("DELETE FROM finding_events WHERE finding_id IN (SELECT id FROM findings WHERE project_id = ?)", (project_id,))
     db.execute("DELETE FROM findings WHERE project_id = ?", (project_id,))
     _write(db, project_id, ledger.findings, ledger.events)
@@ -524,8 +581,10 @@ def files_to_follow(project_id: str) -> set[str]:
 
 def open_ai_findings(project_id: str) -> list[OldFinding]:
     """AI findings that a new scan should ask about, because the AI words them differently each time."""
-    return [OldFinding(f.issue, f.file_sha256) for f in read_findings(project_id)
-            if f.issue.source == "llm" and f.state in ("open", "unconfirmed", "accepted_risk")]
+    # One that is not confirmed and has no `checked_sha256` was never asked about.
+    return [OldFinding(f.issue, f.checked_sha256 or (None if f.state == "unconfirmed" else f.file_sha256),
+                       settled=f.state in (*NOT_A_PROBLEM, "duplicate"))
+            for f in read_findings(project_id) if f.issue.source == "llm" and f.state != "fixed"]
 
 
 def set_label(project_id: str, history_scan_id: int, label: str) -> bool:
@@ -570,13 +629,15 @@ def check_decision(finding: Finding, d: DecisionInput) -> None:
             raise HistoryError("An accepted risk needs an owner and an end date.")
         if d.until < today:
             raise HistoryError("The end date of the accepted risk is in the past.")
-    if d.decision == "fixed" and finding.state != "unconfirmed":
+    if d.decision == "fixed" and finding.state not in ("unconfirmed", "duplicate"):
         raise HistoryError("It is fixed already." if finding.state == "fixed" else
                            "The last scan that looked for it still found it. Scan again to show that it is fixed."
                            if finding.state == "open" else "Reopen it first.")
     if d.decision in DECIDED and finding.state == "fixed":
         raise HistoryError("It is fixed, so there is nothing to decide.")
-    if d.decision == "reopened" and finding.state not in DECIDED:
+    if finding.state == "duplicate" and d.decision not in ("reopened", "note"):
+        raise HistoryError("It counts as the same problem as another finding. Decide about that one, or take this back first.")
+    if d.decision == "reopened" and finding.state not in (*DECIDED, "duplicate"):
         raise HistoryError("There is no decision to take back.")
 
 
@@ -616,6 +677,29 @@ def decide(project_id: str, finding_id: str, d: DecisionInput) -> None:
         _write(db, project_id, [finding], ledger.events)
 
 
+def decide_together(project_id: str, finding_ids: Sequence[str], d: DecisionInput) -> int:
+    """Record one decision of a person about several findings that are not confirmed as fixed. All of them or none.
+
+    Not for false positives, because each of those needs its own mark.
+    """
+    if d.decision not in ("fixed", "not_applicable"):
+        raise HistoryError("Only a fix, or that findings do not apply, can be recorded for several findings at once.")
+    reason, person = redact(d.reason.strip()), d.person.strip()
+    with database.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        by_id = {f.id: f for f in findings_in(db, project_id)}
+        chosen = [by_id[i] for i in dict.fromkeys(finding_ids) if i in by_id]
+        if len(chosen) != len(set(finding_ids)) or any(f.state != "unconfirmed" for f in chosen):
+            raise HistoryError("Some of these findings changed in the meantime. Nothing was saved. Load the history again.")
+        ledger = Ledger(chosen, _loader(db))
+        for f in chosen:
+            check_decision(f, d)
+            ledger.decide(f, Event(f, now(), d.decision, severity=f.issue.severity.value, line=f.issue.line, reason=reason, person=person,
+                                   decided_on=(d.decided_on or datetime.now(UTC).date()).isoformat()))
+        _write(db, project_id, chosen, ledger.events)
+    return len(chosen)
+
+
 def sync_marks() -> None:
     """Record false-positive marks that were added or removed since the last scan."""
     with database.connect() as db:
@@ -626,7 +710,7 @@ def sync_marks() -> None:
             db.execute("BEGIN IMMEDIATE")
             ledger = Ledger([], _loader(db))
             for f in findings_in(db, project_id):
-                if f.state == "fixed":
+                if f.state in ("fixed", "duplicate"):
                     continue
                 mark = _covering_mark(f, keys)
                 if mark and f.state != "false_positive":

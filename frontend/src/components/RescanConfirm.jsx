@@ -35,6 +35,7 @@ export default function RescanConfirm({ estimate, onStart, onClose }) {
         {estimate.saved_replies
           ? 'Code that has not changed is mostly not paid for again, so it can cost less.'
           : 'There are no recent AI replies to reuse, so expect to pay for all of it.'}
+        {estimate.old_findings > 0 && ` Up to ${dollars(estimate.old_findings_cost_usd)} of this is for checking ${count(estimate.old_findings, 'open AI finding')} from earlier scans again.`}
         {estimate.cost_usd != null && ' This is an estimate from the last report, and the real cost can be higher or lower.'}
       </p>
       <form
