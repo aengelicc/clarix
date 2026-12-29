@@ -17,7 +17,7 @@ from app.core.models import (
     RescanRequest,
     ScanSummary,
 )
-from app.services import fp_store, history, load_jobs, projects, scans
+from app.services import fp_store, history, load_jobs, projects, report_files, scans
 from app.services.ai_review import (
     AIModel,
     AIReviewEstimate,
@@ -39,8 +39,6 @@ from app.services.pipeline import (
     server_deep_model,
     server_model,
 )
-from app.services.report_content import Detail
-from app.services.report_files import MEDIA_TYPES, ReportFormat, write_report
 
 router = APIRouter()
 
@@ -263,8 +261,8 @@ def get_comparison(scan_id: str, baseline: str | None = None):
 
 
 @router.get("/scans/{scan_id}/audit-report")
-def get_audit_report(scan_id: str, baseline: str | None = None, framework: str | None = None, format: ReportFormat = "html",
-                     detail: Detail = "serious"):
+def get_audit_report(scan_id: str, baseline: str | None = None, framework: str | None = None, format: report_files.ReportFormat = "html",
+                     detail: report_files.Detail = "serious"):
     """The report on a scan as one file, for one framework or all of them.
 
     HTML is for an auditor. PDF and Word start with a page for people who decide, and take `detail`.
@@ -273,12 +271,12 @@ def get_audit_report(scan_id: str, baseline: str | None = None, framework: str |
     comparison = _compare(scan_id, report, baseline)
     try:
         saved = scans.get_report(scan_id) or ""
-        file = write_report(format, report, comparison, framework, detail, hashlib.sha256(saved.encode()).hexdigest(),
-                            load_jobs.latest_result(_source(scan_id)))
+        file = report_files.write_report(format, report, comparison, framework, detail,
+                                         hashlib.sha256(saved.encode()).hexdigest(), load_jobs.latest_result(_source(scan_id)))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return Response(
-        content=file, media_type=MEDIA_TYPES[format],
+        content=file, media_type=report_files.MEDIA_TYPES[format],
         headers={"Content-Disposition": f'attachment; filename="clarix-{"audit-" if format == "html" else ""}report.{format}"',
                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"},
     )
