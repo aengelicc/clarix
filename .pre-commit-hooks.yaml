@@ -1,8 +1,8 @@
 - id: clarix-scan
   name: Clarix Security Scan
   description: >
-    Run Clarix static analysis (security, HIPAA, PCI-DSS, GDPR, SOC 2, OWASP,
-    CIS v8) on the repository. Fails the commit when findings meet the
+    Run Clarix static analysis (security, HIPAA, PCI DSS, GDPR, SOC 2, OWASP,
+    CIS Controls) on the repository. Fails the commit when findings meet the
     --fail-on threshold.
   entry: clarix scan
   language: python
