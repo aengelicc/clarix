@@ -112,7 +112,7 @@ export default function AIReview({ scanId, coverage, config, onContinue }) {
             </button>
           </div>
           <p className="text-xs text-slate-500">
-            About {count(choice?.requests || 0, 'request')}. The cost is an estimate, and the real one can be higher or lower. Files
+            About {count(choice?.requests || 0, 'request')}{choice?.old_findings > 0 && `, also to check up to ${count(choice.old_findings, 'open AI finding')} from earlier scans again`}. The cost is an estimate, and the real one can be higher or lower. Files
             that this model has already reviewed are not paid for again. It includes comparing related code across files and a second look at
             the serious findings known so far. It sends the files to {provider === 'anthropic' ? 'Anthropic' : 'OpenAI'} with
             the key from Analysis Settings, or the server&apos;s key, and replaces this report when done.

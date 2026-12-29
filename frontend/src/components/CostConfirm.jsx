@@ -44,6 +44,7 @@ export default function CostConfirm({ estimate, resuming = false, onStart, onClo
         It uses the settings of this scan, with {estimate.model}{estimate.deep_model && ` and ${estimate.deep_model}`} from {provider}
         {estimate.files != null && `, for ${count(estimate.files, 'file')}${estimate.requests > estimate.files ? ' and the deeper checks' : ''}, in about ${count(estimate.requests, 'request')}`}.{' '}
         {reuse(estimate, resuming)}
+        {estimate.old_findings > 0 && ` Up to ${dollars(estimate.old_findings_cost_usd)} of this is for checking ${count(estimate.old_findings, 'open AI finding')} from earlier scans again.`}
         {estimate.cost_usd != null && ' This is an estimate from the last report, and the real cost can be higher or lower.'}
       </p>
       <form

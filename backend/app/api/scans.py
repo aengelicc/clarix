@@ -22,6 +22,7 @@ from app.services.ai_review import (
     AIModel,
     AIReviewEstimate,
     RescanEstimate,
+    add_costs,
     estimate,
     estimate_rescan,
     estimate_resume,
@@ -40,6 +41,7 @@ from app.services.pipeline import (
     server_deep_model,
     server_model,
 )
+from app.services.topic_review import OldFinding, estimate_old_check
 
 router = APIRouter()
 
@@ -113,8 +115,10 @@ def estimate_resuming(scan_id: str):
     request, scan = _request(scan_id), _get(scan_id)
     if scan_mode(request) == "static":
         return RescanEstimate(uses_ai=False)
-    return estimate_resume(_report_or_none(scan_id), _report_or_none(scans.previous_id(scan_id)), scan.updated_at,
-                           request, *_provider_and_models(request))
+    report, earlier = _report_or_none(scan_id), _report_or_none(scans.previous_id(scan_id))
+    provider, model, deep_model = _provider_and_models(request)
+    found = estimate_resume(report, earlier, scan.updated_at, request, provider, model, deep_model)
+    return _add_old_check(found, scan_id, report or earlier, request)
 
 
 def _request(scan_id: str) -> AnalyzeRequest:
@@ -164,13 +168,34 @@ def rescan(scan_id: str, body: RescanRequest, http_request: Request):
     return start_scan(request.model_copy(update=changes), http_request)
 
 
+def _open_ai_findings(scan_id: str) -> list[OldFinding]:
+    scan = scans.get(scan_id)
+    return history.open_ai_findings(scan.project_id) if scan and scan.project_id and settings.cross_file_review_enabled else []
+
+
+def _old_check(report: ProjectReport, old: list[OldFinding], model: str) -> tuple[int, int, float | None]:
+    """At most what checking the open AI findings of the project takes: (findings, requests, cost)."""
+    files = {fa.file_path.replace("\\", "/"): fa.token_count for fa in report.file_analyses if fa.analyzed}
+    return estimate_old_check(files, old, model, settings.old_findings_max, settings.old_findings_max_cost_usd)
+
+
+def _add_old_check(found: RescanEstimate, scan_id: str, report: ProjectReport | None, request: AnalyzeRequest) -> RescanEstimate:
+    if report and request.analysis_mode != "bundle" and found.requests:
+        found.old_findings, requests, found.old_findings_cost_usd = _old_check(report, _open_ai_findings(scan_id), found.model)
+        found.requests += requests
+        found.cost_usd = add_costs([found.cost_usd, found.old_findings_cost_usd])
+    return found
+
+
 @router.get("/scans/{scan_id}/rescan", response_model=RescanEstimate)
 def estimate_scanning_again(scan_id: str):
     """Whether scanning again uses the AI, and what it can cost. Costs nothing."""
     request = _request(scan_id)
     if scan_mode(request) == "static":
         return RescanEstimate(uses_ai=False)
-    return estimate_rescan(_report_or_none(scan_id), request, *_provider_and_models(request))
+    provider, model, deep_model = _provider_and_models(request)
+    report = _report_or_none(scan_id)
+    return _add_old_check(estimate_rescan(report, request, provider, model, deep_model), scan_id, report, request)
 
 
 @router.get("/ai-models", response_model=list[AIModel])
@@ -183,7 +208,15 @@ def list_ai_models(provider: Literal["anthropic", "openai"]):
 def estimate_ai_review(scan_id: str, provider: Literal["anthropic", "openai"] | None = None):
     """What it takes to have an AI review the application code that it has not reviewed yet. Costs nothing."""
     name = provider or ("anthropic" if settings.llm_provider.lower() == "anthropic" else "openai")
-    return estimate(_report(scan_id), name, server_model(name), server_deep_model(name))
+    report = _report(scan_id)
+    found = estimate(report, name, server_model(name), server_deep_model(name))
+    old = _open_ai_findings(scan_id)
+    for option in found.options:
+        if option.requests:
+            option.old_findings, requests, amount = _old_check(report, old, option.model)
+            option.requests += requests
+            option.cost_usd = add_costs([option.cost_usd, amount])
+    return found
 
 
 @router.post("/scans/{scan_id}/ai-review", response_model=ScanSummary, status_code=202)

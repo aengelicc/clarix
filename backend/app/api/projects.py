@@ -20,6 +20,10 @@ class ProjectJoin(BaseModel):
     other_id: str  # the project that goes into this one
 
 
+class SharedDecision(DecisionInput):
+    finding_ids: list[str] = Field(min_length=1, max_length=20_000)
+
+
 class ScanLabel(BaseModel):
     label: str = Field(max_length=100)  # empty removes it
 
@@ -97,6 +101,16 @@ def decide(project_id: str, finding_id: str, body: DecisionInput):
     _check(project_id)
     try:
         history.decide(project_id, finding_id, body)
+    except HistoryError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post("/projects/{project_id}/decisions")
+def decide_together(project_id: str, body: SharedDecision) -> dict[str, int]:
+    """Record one decision of a person about several findings that are not confirmed as fixed. All of them or none."""
+    _check(project_id)
+    try:
+        return {"recorded": history.decide_together(project_id, body.finding_ids, body)}
     except HistoryError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 

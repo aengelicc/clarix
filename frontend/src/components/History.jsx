@@ -16,7 +16,7 @@ const SERIES = [
 ];
 const EVENTS = {
   opened: 'Found', unconfirmed: 'Not confirmed as fixed', fixed: 'Fixed', reopened: 'Reopened', false_positive: 'False positive',
-  accepted_risk: 'Accepted risk', not_applicable: 'Not applicable', note: 'Note', open: 'Open',
+  accepted_risk: 'Accepted risk', not_applicable: 'Not applicable', duplicate: 'Merged into another finding', note: 'Note', open: 'Open',
 };
 const isOpen = (f) => f.state === 'open' || f.state === 'unconfirmed';
 const day = (at) => (at ? at.slice(0, 10) : '');
@@ -40,10 +40,10 @@ function useAction() {
 
 function DecisionForm({ projectId, finding, onDone, onCancel }) {
   const { busy, error, run } = useAction();
-  const decided = ['false_positive', 'accepted_risk', 'not_applicable'].includes(finding.state) || finding.expired;
+  const decided = ['false_positive', 'accepted_risk', 'not_applicable', 'duplicate'].includes(finding.state) || finding.expired;
   const choices = [
     ...(finding.state === 'unconfirmed' ? ['fixed'] : []),
-    ...(finding.state !== 'fixed' ? ['false_positive', 'accepted_risk', 'not_applicable'] : []),
+    ...(!['fixed', 'duplicate'].includes(finding.state) ? ['false_positive', 'accepted_risk', 'not_applicable'] : []),
     ...(decided ? ['reopened'] : []),
     'note',
   ];
@@ -70,7 +70,7 @@ function DecisionForm({ projectId, finding, onDone, onCancel }) {
       <label>
         Decision
         <select {...field('decision')} className="input-field mt-1">
-          {choices.map((c) => <option key={c} value={c}>{c === 'reopened' ? 'Take the decision back' : EVENTS[c]}</option>)}
+          {choices.map((c) => <option key={c} value={c}>{c === 'reopened' ? (finding.state === 'duplicate' ? 'It is a separate problem' : 'Take the decision back') : EVENTS[c]}</option>)}
         </select>
       </label>
       <label>Decided by<input required maxLength={200} {...field('person')} className="input-field mt-1" /></label>
@@ -129,12 +129,50 @@ function FindingRow({ finding: f, projectId, onDone }) {
   );
 }
 
-function FindingSection({ title, help, items, open = false, ...row }) {
+// One decision of a person about every finding in a list.
+function DecideAll({ items, decision, label, projectId, onDone }) {
+  const { busy, error, run } = useAction();
+  const [form, setForm] = useState(null);
+  if (!form) {
+    return <button type="button" onClick={() => setForm({ person: '', reason: '' })} className="btn-secondary mt-2 text-xs">{label}...</button>;
+  }
+  const field = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
+  const save = (e) => {
+    e.preventDefault();
+    run(async () => {
+      await requestJson(`/projects/${projectId}/decisions`, {
+        method: 'POST', body: JSON.stringify({ ...form, decision, finding_ids: items.map((f) => f.id) }),
+      });
+      await onDone();
+      setForm(null);
+    });
+  };
+  return (
+    <form onSubmit={save} className="mt-2 grid gap-2 sm:grid-cols-2 text-xs font-medium text-slate-700">
+      <p className="sm:col-span-2 font-normal text-slate-600">
+        This records your decision on all {items.length.toLocaleString()} findings, {items.length > MAX_LISTED && `also those beyond the first ${MAX_LISTED}, `}
+        and they no longer count as open. The AI can be wrong, so look at the critical and high ones first. The CSV report lists them all.
+      </p>
+      <label>Decided by<input required maxLength={200} {...field('person')} className="input-field mt-1" /></label>
+      <label>Reason, shown in the report<input required maxLength={2000} {...field('reason')} className="input-field mt-1" /></label>
+      <div className="sm:col-span-2 flex gap-2">
+        <button type="submit" disabled={busy} className="btn-primary text-xs">
+          {busy && <Loader2 size={14} className="animate-spin" />} {label} ({items.length.toLocaleString()})
+        </button>
+        <button type="button" onClick={() => setForm(null)} className="btn-secondary text-xs">Cancel</button>
+      </div>
+      {error && <p role="alert" className="sm:col-span-2 text-red-700">{error}</p>}
+    </form>
+  );
+}
+
+function FindingSection({ title, help, items, open = false, all, ...row }) {
   if (!items.length) return null;
   return (
     <details className="card" open={open}>
       <summary className="cursor-pointer font-medium text-slate-900">{title} ({items.length.toLocaleString()})</summary>
       {help && <p className="mt-1 text-xs text-slate-500">{help}</p>}
+      {all && items.length > 1 && <DecideAll items={items} {...all} {...row} />}
       <ul className="mt-2 divide-y divide-slate-100">
         {items.slice(0, MAX_LISTED).map((f) => <FindingRow key={f.id} finding={f} {...row} />)}
         {items.length > MAX_LISTED && (
@@ -386,6 +424,7 @@ export default function History({ projectId, onChanged, onGone }) {
         <p className="text-xs text-slate-500">
           {life.period}. Every scan of this project is matched with everything that was ever found. Findings in tests and documentation
           ({s.open_elsewhere.toLocaleString()} open) and about speed and structure ({s.open_quality.toLocaleString()} open) are not listed here.
+          {s.duplicate > 0 && ` ${s.duplicate.toLocaleString()} turned out to be the same problem as another finding and count only once.`}
         </p>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         {life.not_included.map((n) => <p key={n} className="text-xs text-amber-800">Not in the history. {n}</p>)}
@@ -411,15 +450,25 @@ export default function History({ projectId, onChanged, onGone }) {
 
       <FindingSection
         title="The AI says these are fixed. Confirm them by hand" items={life.findings.filter((f) => f.ai_says_gone)} open {...row}
+        all={{ decision: 'fixed', label: 'Confirm all as fixed' }}
         help="The AI looked for these exact problems again and did not find them. Its reason is with each one. They count as open until a person confirms the fix."
       />
       <FindingSection
-        title="Not confirmed as fixed" items={life.findings.filter((f) => f.state === 'unconfirmed' && !f.ai_says_gone)} open {...row}
+        title="The AI no longer sees these in code that did not change" items={life.findings.filter((f) => f.ai_takes_back)} {...row}
+        all={{ decision: 'not_applicable', label: 'Mark all as not applicable' }}
+        help="Nothing was fixed here, so either the first answer of the AI was wrong or the second. They count as open until a person decides."
+      />
+      <FindingSection
+        title="Not confirmed as fixed" items={life.findings.filter((f) => f.state === 'unconfirmed' && !f.ai_says_gone && !f.ai_takes_back)} open {...row}
         help="No longer reported, but no scan could show that they are gone. They count as open until a scan or a person settles them."
       />
       <FindingSection title="Open" items={life.findings.filter((f) => f.state === 'open')} open {...row} />
       <FindingSection title="Came back after a fix" items={life.reopened} {...row} />
       <FindingSection title="Accepted or set aside" items={life.decided.filter((f) => !isOpen(f))} {...row} />
+      <FindingSection
+        title="Merged into another finding" items={life.findings.filter((f) => f.state === 'duplicate')} {...row}
+        help="The AI says that each of these is the same problem as another open finding, which is named with it. Only that one is counted. If one is a problem of its own, press Decide."
+      />
       <FindingSection title="Fixed" items={life.findings.filter((f) => f.state === 'fixed')} {...row} />
       {project && <ManageProject key={`${project.id}${project.name}${project.same_as}`} project={project} projects={projects} onChanged={changed} onGone={onGone} />}
     </div>

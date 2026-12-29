@@ -132,7 +132,12 @@ Scans of the same product form a **project**. After each scan, Clarix matches th
 - **Decisions.** Press **Decide** to record a false positive, an accepted risk, that a finding does not apply, or a note, with your name and the reason. An accepted risk needs an owner and an end date, and counts as open again after that date. A decision holds until the code on that line changes. You can confirm a fix yourself only when the last scan could not check it.
 - **False positives** recorded here are also left out of later scans. The other decisions are not: a scan report shows what the scan found, and the history shows what became of it. A possible secret stays in scan reports too, because Clarix keeps no fingerprint of it.
 - **Lifetime report.** For all time, or between two dates or scan labels, as HTML, Word, CSV or JSON: open findings at each scan, each fix with its dates, commits and proof, median days to fix, findings that came back, decisions, and what each scan covered. It marks scans that checked less than others. The date of a fix is the date of the scan that showed it.
-- **AI findings.** The AI words things differently each time. So when a file has changed, Clarix asks the AI whether each open finding of its own is still there. One that is only worded differently stays the same finding. One that the AI says is gone is listed under **The AI says these are fixed**, with the reason, and still counts as open until you confirm it. The rest stay "not confirmed". Settle them by hand, or in one go with a CSV file.
+- **AI findings.** The AI words things differently each time. So when a scan does not report an open AI finding again, Clarix asks the AI about it, once for each version of the file and again when the AI reports something new there. Then one of these happens:
+  - **Still there:** it stays open.
+  - **The same problem as another open finding:** the two become one, with the earlier date. The other one is listed under **Merged into another finding** and no longer counted. A security, critical or high finding never goes into a lesser one. Press **Decide** on it if it is a problem of its own.
+  - **Gone:** it is listed under **The AI says these are fixed**, with the reason, and still counts as open until a person confirms it. If the code did not change, it is listed as one that **the AI no longer sees**, because nothing was fixed. You can confirm a whole list at once, with your name and reason.
+  - **Not asked or not clear:** it stays "not confirmed". When its file did not change and the AI reported nothing new there, nothing happens to it.
+- **What this check costs.** The model that reads the files does it, for at most about $2 in each scan (`OLD_FINDINGS_MAX_COST_USD`), inside the spending limit of the scan. The worst findings go first, and the rest wait for the next scan. The estimates before a rescan and before resuming include it.
 - **Deleting a scan** deletes its report. The history keeps what it found, without code. Deleting the project deletes all of it, but keeps the false-positive marks.
 
 The first start after an update copies the database to `clarix-before-v2-….db` in `DATA_DIR` and then upgrades it. The scans that are stored already become the start of the history. The copy holds your old reports, so delete it when you no longer need it.
@@ -198,7 +203,7 @@ All of this counts toward the spending limit. The progress line shows the number
 
 ### Two models for one scan
 
-Reading the files one by one is most of the text of an AI review, and a cheap model can do it. The deeper checks need more reasoning, but the number of requests for them is limited: comparing related code, judging the design, the second look at critical and high findings, the check of earlier findings, and the project summary. So a scan can use two models. Under **Analysis Settings**, pick **Claude Haiku 5.5, with Claude Sonnet 5.6 for the deeper checks**, or set `ANTHROPIC_MODEL` and `ANTHROPIC_DEEP_MODEL`. By default one model does everything.
+Reading the files one by one is most of the text of an AI review, and a cheap model can do it. The deeper checks need more reasoning, but the number of requests for them is limited: comparing related code, judging the design, the second look at critical and high findings, and the project summary. So a scan can use two models. Under **Analysis Settings**, pick **Claude Haiku 5.5, with Claude Sonnet 5.6 for the deeper checks**, or set `ANTHROPIC_MODEL` and `ANTHROPIC_DEEP_MODEL`. By default one model does everything.
 
 - **What this cannot do:** when the cheap model misses a mistake inside one file, the stronger one sees that code only if it is part of a comparison. The second look checks what was found, not what was missed. The rules and scanners find the same with any model.
 - **Cost:** both models count toward one spending limit, and the report shows what each of them used. On a small project most of the cost is the deeper checks, so two models save the most on a large one.
@@ -396,7 +401,8 @@ All backend config lives in `backend/.env`:
 | `CROSS_FILE_REVIEW_ENABLED` | `true`              | Compare related code, take a second look, and check earlier AI findings |
 | `TOPIC_REVIEW_TOKENS` | `30000`                   | Code for each topic, and for each question about the design |
 | `SECOND_LOOK_MAX_FINDINGS` | `50`                 | Most critical and high findings that get a second look |
-| `OLD_FINDINGS_MAX`   | `100`                      | Most earlier AI findings to ask about in one scan |
+| `OLD_FINDINGS_MAX_COST_USD` | `2.00`              | Most that checking earlier AI findings may cost in one scan, by estimate |
+| `OLD_FINDINGS_MAX`   | —                          | Most earlier AI findings to check in one scan. `0` turns the check off. When the price of the model is not known, this is 100 |
 | `PLAN_TASKS_PER_REQUEST` | `8`                    | Problems sent to the AI in one request for a fix plan |
 | `PLAN_MAX_REQUESTS`  | `5`                        | Most AI requests for one plan; problems beyond that keep the built-in advice |
 | `MAX_CONCURRENT_SCANS` | `2`                      | Scans that run at the same time; others wait |

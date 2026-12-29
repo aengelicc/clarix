@@ -551,7 +551,7 @@ def _run_history(args: argparse.Namespace) -> int:
     s = life.summary
     lines = [f"{life.project}: {s.open} open ({', '.join(f'{n} {name}' for name, n in s.open_by_severity.items() if n) or 'none'}), "
              f"{s.fixed} fixed, {s.reopened} came back, {s.unconfirmed} not confirmed as fixed, {s.accepted_risk} accepted, "
-             f"{s.false_positive} false positives, {s.not_applicable} not applicable.", "",
+             f"{s.false_positive} false positives, {s.not_applicable} not applicable, {s.duplicate} merged into another finding.", "",
              f"{'scan':<17} {'open':>5} {'new':>5} {'fixed':>5} {'back':>5}  commit      label"]
     for x in life.scans:
         lines.append(f"{x.at[:16].replace('T', ' '):<17} {sum(x.open.values()):>5} {x.opened:>5} {x.fixed:>5} {x.reopened:>5}  "
