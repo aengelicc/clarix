@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "dependencies": {
+    "oxlint": "1.100.0"
+  }
+}

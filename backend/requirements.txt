@@ -1,2 +1,5 @@
-# The packages are listed in pyproject.toml. This installs Clarix from this folder, with the test tools.
+# The packages are listed in pyproject.toml. This installs Clarix from this folder, with the test tools,
+# in the versions that it is tested with.
+-c constraints.txt
+-c app/data/scanners/python/requirements.txt
 -e .[dev]

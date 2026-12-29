@@ -432,6 +432,16 @@ def _parse_ai_code(data: Any, code: Path) -> Result:
 
 # --- registry ------------------------------------------------------------------
 
+# The Docker image installs the scanners from these files, and Dependabot raises
+# the versions in them, so that a new version is written down in no other place.
+_PINS = "".join(f.read_text(encoding="utf-8") for f in sorted((Path(__file__).parent.parent / "data/scanners").glob("*/*"))
+                if f.name in ("requirements.txt", "package.json", "Dockerfile"))
+
+
+def _tested(scanner: str) -> str:
+    return re.findall(rf'\b{scanner}(?:==|:v|": ")(\d[\d.]*)', _PINS)[0]
+
+
 _JS_CODE = ("*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs", "*.vue")
 _JS = (*_JS_CODE, "*.ejs", "*.hbs", "*.pug", "*.html")
 _JS_SUFFIXES = tuple(pattern[1:] for pattern in _JS)
@@ -455,7 +465,7 @@ SCANNERS: tuple[Scanner, ...] = (
          "tls-verification", "weak-crypto", "weak-random", "debug-mode"),
         {"*": "pip install bandit"},
         lambda code, out: ["-r", str(code), "-f", "json", "-o", str(out), "-q", "--ignore-nosec", "-s", _BANDIT_SKIP],
-        _parse_bandit, module="bandit", tested="1.9.4", latest="pypi:bandit",
+        _parse_bandit, module="bandit", tested=_tested("bandit"), latest="pypi:bandit",
     ),
     Scanner(
         "njsscan", "njsscan", "LGPL-3.0", "JavaScript and TypeScript code patterns", _JS,
@@ -463,7 +473,7 @@ SCANNERS: tuple[Scanner, ...] = (
          "path-traversal", "ssrf", "open-redirect", "tls-verification", "weak-crypto", "insecure-cookie"),
         {"*": "pipx install njsscan --include-deps"},
         lambda code, out: ["--json", "-o", str(out), str(code)],
-        _parse_njsscan, tested="1.0.2", latest="pypi:njsscan",
+        _parse_njsscan, tested=_tested("njsscan"), latest="pypi:njsscan",
     ),
     Scanner(
         "gitleaks", "Gitleaks", "MIT", "secret formats", (), ("secret",),
@@ -471,7 +481,7 @@ SCANNERS: tuple[Scanner, ...] = (
          "*": "brew install gitleaks (or download it from https://github.com/gitleaks/gitleaks/releases)"},
         lambda code, out: ["dir", str(code), "-f", "json", "-r", str(out), "--redact", "--no-banner",
                            "--ignore-gitleaks-allow", "--exit-code", "0"],
-        _parse_gitleaks, ok_codes=(0,), tested="8.30.1", latest="github:gitleaks/gitleaks",
+        _parse_gitleaks, ok_codes=(0,), tested=_tested("gitleaks"), latest="github:gitleaks/gitleaks",
     ),
     Scanner(
         "osv-scanner", "OSV-Scanner", "Apache-2.0", "known vulnerabilities in dependencies", _DEPENDENCY_FILES,
@@ -480,14 +490,14 @@ SCANNERS: tuple[Scanner, ...] = (
          "*": "brew install osv-scanner (or download it from https://github.com/google/osv-scanner/releases)"},
         lambda code, out: ["scan", "source", "-r", "--no-ignore", "--no-resolve", "--no-call-analysis=all",
                            "--format", "json", "--output-file", str(out), *_osv_offline(), str(code)],
-        _parse_osv, ok_codes=(0, 1, 128), tested="2.8.1", latest="github:google/osv-scanner",
+        _parse_osv, ok_codes=(0, 1, 128), tested=_tested("osv-scanner"), latest="github:google/osv-scanner",
     ),
     Scanner(
         "checkov", "Checkov", "Apache-2.0", "infrastructure settings", _IAC, ("infrastructure",),
         {"*": "pipx install checkov"},
         lambda code, out: ["-d", str(code), "-o", "json", "--output-file-path", str(out.parent), "--compact",
                            "--skip-download", "--soft-fail", "--framework", *_IAC_FRAMEWORKS],
-        _parse_checkov, ok_codes=(0,), tested="3.4.17", latest="pypi:checkov",
+        _parse_checkov, ok_codes=(0,), tested=_tested("checkov"), latest="pypi:checkov",
     ),
     Scanner(
         "ruff", "Ruff", "MIT", "slow and complex Python code", ("*.py",), ("blocking-async", "complex-code"),
@@ -495,13 +505,13 @@ SCANNERS: tuple[Scanner, ...] = (
         lambda code, out: ["check", "--isolated", "--no-cache", "--ignore-noqa", "--no-respect-gitignore", "--exit-zero",
                            "--select", ",".join(_RUFF_RULES), "--config", f"lint.mccabe.max-complexity={_MAX_COMPLEXITY}",
                            "--output-format", "json", "--output-file", str(out), str(code)],
-        _parse_ruff, ok_codes=(0,), module="ruff", tested="0.17.8", latest="pypi:ruff",
+        _parse_ruff, ok_codes=(0,), module="ruff", tested=_tested("ruff"), latest="pypi:ruff",
     ),
     Scanner(
         "oxlint", "Oxlint", "MIT", "slow and complex JavaScript and TypeScript code", _JS_CODE,
         ("await-in-loop", "repeated-copy", "repeated-render", "complex-code"),
         {"*": "npm install -g oxlint"},
-        _oxlint_arguments, _parse_oxlint, prints_report=True, tested="1.99.0", latest="npm:oxlint",
+        _oxlint_arguments, _parse_oxlint, prints_report=True, tested=_tested("oxlint"), latest="npm:oxlint",
     ),
     Scanner(
         "codemap", "Code map", "MIT", "dependencies between files, and queries in loops",

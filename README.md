@@ -569,7 +569,7 @@ clarix/
 │   ├── app/
 │   │   ├── api/           # REST endpoints
 │   │   ├── core/          # Pydantic models & config
-│   │   ├── data/          # built-in rules and compliance frameworks
+│   │   ├── data/          # built-in rules, compliance frameworks and scanner versions
 │   │   └── services/      # Ingestion, LLM, scanners, rules store
 │   ├── clarix_cli/        # `clarix scan|rules|version` entrypoint
 │   ├── tests/
@@ -597,6 +597,19 @@ pre-commit install
 pre-commit run --all-files
 pytest -v
 ```
+
+### New versions of the scanners and other parts
+
+Dependabot opens at most two pull requests a week (`.github/dependabot.yml`), and a person merges them:
+
+| Pull request | What it raises |
+|---|---|
+| `scanners` | The external scanners, Vegeta and the images in `backend/Dockerfile` |
+| `other-parts` | The Python packages in `backend/constraints.txt`, the packages of the web app, and the GitHub Actions |
+
+- **Scanner versions** are in `backend/app/data/scanners/`. The Docker image installs from there, and the app shows them as the tested versions.
+- **The check "Scanner trial"** builds the Docker image for every pull request and runs the scanners in it on sample code. It fails when Clarix can no longer read a report or a finding is missing. To run it yourself, see `backend/tests/scanner_trial.py`.
+- **Raised by hand:** Python and the major version of Node, and major versions of the packages of the web app.
 
 Please open an issue before non-trivial changes — happy to discuss the design first.
 

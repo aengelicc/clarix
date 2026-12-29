@@ -21,23 +21,31 @@ RUN apt-get update \
 WORKDIR /app
 
 # Install Python deps first so this layer caches independently of source changes.
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 COPY app/ ./app/
 COPY clarix_cli/ ./clarix_cli/
-RUN pip install --no-cache-dir ".[reports]"
+RUN pip install --no-cache-dir -c constraints.txt -c app/data/scanners/python/requirements.txt ".[reports]"
 
 # ---- external scanners ------------------------------------------------------
 # Separate programs with their own licenses. Checkov and njsscan get their own
 # environments because their dependencies conflict with each other's.
+# Their versions are in app/data/scanners, where Dependabot and the app read them.
+# The two images below are named there as well (app/data/scanners/images).
 FROM ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f AS gitleaks
 FROM ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 AS osv-scanner
 FROM golang:1.25 AS vegeta
-RUN CGO_ENABLED=0 go install github.com/tsenart/vegeta/v12@v12.13.0
+WORKDIR /build
+COPY app/data/scanners/vegeta/go.mod app/data/scanners/vegeta/go.sum ./
+RUN CGO_ENABLED=0 go install github.com/tsenart/vegeta/v12
 FROM node:24-slim AS oxlint
-RUN npm install --prefix /opt/oxlint --no-audit --no-fund oxlint@1.99.0
+WORKDIR /opt/oxlint
+COPY app/data/scanners/oxlint/package.json app/data/scanners/oxlint/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 FROM python:3.12-slim AS scanners
-RUN python -m venv /opt/checkov && /opt/checkov/bin/pip install --no-cache-dir checkov==3.4.17 \
- && python -m venv /opt/njsscan && /opt/njsscan/bin/pip install --no-cache-dir njsscan==1.0.2
+COPY app/data/scanners/checkov/requirements.txt /build/checkov.txt
+COPY app/data/scanners/njsscan/requirements.txt /build/njsscan.txt
+RUN python -m venv /opt/checkov && /opt/checkov/bin/pip install --no-cache-dir -r /build/checkov.txt \
+ && python -m venv /opt/njsscan && /opt/njsscan/bin/pip install --no-cache-dir -r /build/njsscan.txt
 
 # ---- runtime stage (kept as a single stage here; Clarix image is small) -----
 FROM python:3.12-slim

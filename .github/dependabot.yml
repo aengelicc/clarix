@@ -1,0 +1,61 @@
+# Two pull requests a week at most: one for the scanners and the Docker image, one
+# for everything else. Nothing is merged by itself. Dependabot waits three days
+# after a release, which is its default, before it proposes the new version.
+version: 2
+
+multi-ecosystem-groups:
+  scanners:
+    schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/New_York}
+    assignees: [aengelicc]
+  other-parts:
+    schedule: {interval: weekly, day: monday, time: "06:00", timezone: America/New_York}
+    assignees: [aengelicc]
+
+updates:
+  # --- scanners ---
+  - package-ecosystem: docker
+    directories: [/backend, /backend/app/data/scanners/images]
+    patterns: ["*"]
+    multi-ecosystem-group: scanners
+    ignore:
+      # The Dockerfile names the folder of Python 3.12, and the scanners have to support a new Python first.
+      - {dependency-name: python, update-types: ["version-update:semver-major", "version-update:semver-minor"]}
+      # Only even versions of Node get long support. Choose the next one by hand, here and in frontend/ and ci.yml.
+      - {dependency-name: node, update-types: ["version-update:semver-major"]}
+  - package-ecosystem: pip
+    directories:
+      - /backend/app/data/scanners/python
+      - /backend/app/data/scanners/checkov
+      - /backend/app/data/scanners/njsscan
+    patterns: ["*"]
+    multi-ecosystem-group: scanners
+  - package-ecosystem: npm
+    directory: /backend/app/data/scanners/oxlint
+    patterns: ["*"]
+    multi-ecosystem-group: scanners
+  - package-ecosystem: gomod
+    directory: /backend/app/data/scanners/vegeta
+    patterns: ["*"]
+    multi-ecosystem-group: scanners
+
+  # --- everything else ---
+  - package-ecosystem: pip
+    directory: /backend
+    patterns: ["*"]
+    multi-ecosystem-group: other-parts
+    versioning-strategy: increase-if-necessary  # raise constraints.txt, and leave the ranges in pyproject.toml
+    ignore:
+      # requirements.txt refers to these two, but they belong to the scanners.
+      - dependency-name: bandit
+      - dependency-name: ruff
+  - package-ecosystem: npm
+    directory: /frontend
+    patterns: ["*"]
+    multi-ecosystem-group: other-parts
+    ignore:
+      # A new major version of React or Tailwind needs changes in the code, and would hold up the rest.
+      - {dependency-name: "*", update-types: ["version-update:semver-major"]}
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/clarix-scan]
+    patterns: ["*"]
+    multi-ecosystem-group: other-parts

@@ -1,0 +1,30 @@
+name: Scanner trial
+
+# Builds the Docker image and runs the scanners in it on sample code, so that a
+# new version that no longer works with Clarix shows before it is merged.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: Scanner trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Docker image
+        run: docker build -t clarix backend
+
+      - name: Run the scanners on sample code
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/backend/tests:/trial:ro" --entrypoint python clarix /trial/scanner_trial.py | tee trial.txt
+
+      - name: Show the result
+        if: always()
+        run: sed -n '/^## Scanner trial/,$p' trial.txt >> "$GITHUB_STEP_SUMMARY"
