@@ -470,12 +470,11 @@ def state_after(scan_id: str) -> ProjectState | None:
             "SELECT e.finding_id, e.reason FROM finding_events e JOIN findings f ON f.id = e.finding_id "
             "WHERE f.project_id = ? AND e.event = 'unconfirmed' ORDER BY e.id", (project_id,))}
         # A scan that was continued is in the history once for each part.
-        parts = [r["id"] for r in rows if r["scan_id"] == scan_id]
-        events = db.execute("SELECT finding_id, history_scan_id, event, position FROM finding_events "
-                            f"WHERE history_scan_id IN ({', '.join('?' * len(parts))})", parts).fetchall()
+        events = db.execute("SELECT finding_id, history_scan_id, event, position FROM finding_events WHERE history_scan_id IN "
+                            "(SELECT id FROM history_scans WHERE project_id = ? AND scan_id = ?)", (project_id, scan_id)).fetchall()
     today = history.now()[:10]
     is_open = {f.id for f in known.values() if f.state_on(today) in ("open", "unconfirmed")}
-    here = {e["finding_id"]: e["position"] for e in events if e["position"] is not None and e["history_scan_id"] == parts[-1]}
+    here = {e["finding_id"]: e["position"] for e in events if e["position"] is not None and e["history_scan_id"] == rows[-1]["id"]}
     fixed = {e["finding_id"] for e in events if e["event"] == "fixed"}
     return ProjectState(
         open={place for id_, place in here.items() if id_ in is_open},
