@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { FileText, Loader2, Play, Trash2, X } from 'lucide-react';
 import { isActive } from '../hooks/useScans';
+import { requestJson } from '../lib/api';
+import CostConfirm from './CostConfirm';
 
 const MODES = { static: 'Static only', per_file: 'Per-file AI', bundle: 'Bundle AI' };
 
@@ -22,10 +24,28 @@ function describe(scan) {
 
 function ScanRow({ scan, onOpen, onResume, onCancel, onDelete }) {
   const [confirming, setConfirming] = useState(false);
+  const [estimate, setEstimate] = useState(null); // shown while waiting for a yes to the cost
+  const [checking, setChecking] = useState(false);
+  const [resumeError, setResumeError] = useState(null);
   const active = isActive(scan);
   const canResume = !active && (scan.status !== 'completed' || scan.ai_unfinished);
   const percent = scan.total > 0 ? Math.round((100 * scan.current) / scan.total) : 0;
   const name = scan.repo_name || scan.source;
+
+  // A scan without AI is free and resumes right away. One with AI shows its cost and asks first.
+  const resume = async () => {
+    setChecking(true);
+    setResumeError(null);
+    try {
+      const found = await requestJson(`/scans/${scan.id}/resume`);
+      if (found.uses_ai) setEstimate(found);
+      else await onResume(scan, {});
+    } catch (e) {
+      setResumeError(`Nothing was started, because the cost could not be checked: ${e.message}`);
+    } finally {
+      setChecking(false);
+    }
+  };
 
   return (
     <li className="py-3">
@@ -50,7 +70,7 @@ function ScanRow({ scan, onOpen, onResume, onCancel, onDelete }) {
             </button>
           )}
           {canResume && (
-            <button type="button" onClick={() => onResume(scan)} className="btn-secondary text-xs !px-2.5 !py-1.5 !gap-1">
+            <button type="button" onClick={resume} disabled={checking} className="btn-secondary text-xs !px-2.5 !py-1.5 !gap-1">
               <Play size={14} /> Resume
             </button>
           )}
@@ -72,6 +92,17 @@ function ScanRow({ scan, onOpen, onResume, onCancel, onDelete }) {
           )}
         </div>
       </div>
+      {resumeError && <p role="alert" className="mt-2 text-xs text-red-700">{resumeError}</p>}
+      {estimate && canResume && (
+        <div className="mt-3">
+          <CostConfirm
+            resuming
+            estimate={estimate}
+            onStart={async (options) => { await onResume(scan, options); setEstimate(null); }}
+            onClose={() => setEstimate(null)}
+          />
+        </div>
+      )}
       {active && scan.total > 0 && (
         <div className="mt-2 h-1.5 rounded bg-slate-200 overflow-hidden">
           <div className="h-full bg-blue-600" style={{ width: `${percent}%` }} />

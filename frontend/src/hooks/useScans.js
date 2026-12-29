@@ -65,14 +65,14 @@ export function useScans() {
     }
   }), [run, refresh]);
 
-  const resume = useCallback((id, keys) => run(async () => {
-    await request(`/scans/${id}/resume`, { method: 'POST', body: JSON.stringify(keys) });
+  // The server refuses a scan with AI unless the options say that the cost is confirmed.
+  const resume = useCallback((id, options) => run(async () => {
+    await request(`/scans/${id}/resume`, { method: 'POST', body: JSON.stringify(options) });
     await refresh();
     setWatchedId(id);
   }), [run, refresh]);
 
   // Scans the same code again. The new report opens by itself, and the old one is kept.
-  // The server refuses a scan with AI unless the options say that the cost is confirmed.
   const rescan = useCallback((id, options) => run(async () => {
     const scan = await request(`/scans/${id}/rescan`, { method: 'POST', body: JSON.stringify(options) });
     await refresh();
