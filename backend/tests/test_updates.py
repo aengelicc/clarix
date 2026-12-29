@@ -173,6 +173,18 @@ def test_a_scan_does_not_look_but_repeats_the_last_answer(tmp_path, monkeypatch,
     assert "something newer for: OWASP Top 10:2025" in capsys.readouterr().err
 
 
+def test_the_last_answer_ends_when_a_scanner_that_it_names_was_updated(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    versions = {"checkov": "3.0.0", "gitleaks": None}
+    monkeypatch.setattr(updates, "installed_version", lambda s: versions.get(s.id, s.tested))
+    updates.check(_web(pypi_org='{"info": {"version": "3.0.1"}}'))
+    assert "Checkov" in updates.note()
+    versions["gitleaks"] = "8.0.0"
+    assert updates.last() is None and updates.note() == ""
+    versions["gitleaks"], versions["checkov"] = None, "3.0.1"
+    assert updates.last() is None and updates.note() == ""
+
+
 def test_a_damaged_copy_of_the_last_answer_is_ignored(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
     for text in ("{", "[]", json.dumps({"version": updates.installed().version, "report": {"at": 1}})):
