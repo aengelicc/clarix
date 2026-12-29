@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
@@ -122,13 +123,20 @@ def test_scanner_versions(capsys, monkeypatch, tmp_path):
     assert "downloaded 0 days ago" in _of(updates.check(_web()), "osv-scanner").text
 
 
-def test_the_docker_image_has_the_tested_versions():
-    text = (Path(__file__).parent.parent / "Dockerfile").read_text(encoding="utf-8")
-    for s in SCANNERS:
-        if pinned := re.search(rf"{s.id}(?:==|@|:v)(\d[\d.]*)", text):
-            assert pinned[1] == s.tested, s.id
-        else:
-            assert s.module or s.script, s.id
+def test_a_scanner_version_is_written_down_once_and_dependabot_raises_it():
+    backend = Path(__file__).parent.parent
+    dockerfile = (backend / "Dockerfile").read_text(encoding="utf-8")
+    images = re.findall(r"^FROM (ghcr\S+)", dockerfile, re.MULTILINE)
+    # Two files have to name the images, so they must agree.
+    assert images == re.findall(r"^FROM (\S+)", (backend / "app/data/scanners/images/Dockerfile").read_text(encoding="utf-8"), re.MULTILINE)
+    assert not re.search(r"(==|@v?)\d", dockerfile), "write the version in app/data/scanners, where Dependabot sees it"
+    assert all(re.fullmatch(r"\d+(\.\d+)+", s.tested) for s in SCANNERS if s.latest)
+
+    covered = {folder for entry in yaml.safe_load((backend.parent / ".github/dependabot.yml").read_text(encoding="utf-8"))["updates"]
+               for folder in entry.get("directories", [entry.get("directory")])}
+    for folder in (backend / "app/data/scanners").iterdir():
+        assert f"/backend/app/data/scanners/{folder.name}" in covered
+        assert folder.name == "images" or f"app/data/scanners/{folder.name}/" in dockerfile
 
 
 def test_the_app_looks_once_a_day_and_only_when_allowed(monkeypatch):
