@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Download, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Calendar, ChevronDown, Download } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch, errorMessage, requestJson } from '../lib/api';
 import { downloadBlob } from '../lib/download';
-import { SEVERITY_COLORS } from './IssueList';
+import { useAction } from '../hooks/useAction';
+import Findings from './Findings';
 
-const MAX_LISTED = 100;
 const FORMATS = [['html', 'HTML'], ['docx', 'Word'], ['csv', 'CSV'], ['json', 'JSON']];
 // One hue in steps, because severity is an order: the worst stands out most from the card. The colors are in index.css.
 const SERIES = [
@@ -14,174 +14,6 @@ const SERIES = [
   { key: 'high', name: 'High', color: 'var(--severity-high)' },
   { key: 'critical', name: 'Critical', color: 'var(--severity-critical)' },
 ];
-const EVENTS = {
-  opened: 'Found', unconfirmed: 'Not confirmed as fixed', fixed: 'Fixed', reopened: 'Reopened', false_positive: 'False positive',
-  accepted_risk: 'Accepted risk', not_applicable: 'Not applicable', duplicate: 'Merged into another finding', note: 'Note', open: 'Open',
-};
-const isOpen = (f) => f.state === 'open' || f.state === 'unconfirmed';
-const day = (at) => (at ? at.slice(0, 10) : '');
-const place = (f) => `${f.file}${f.line ? `:${f.line}` : ''}`;
-
-function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
-  const run = async (action) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-    } catch (e) {
-      setError(e.message);
-    }
-    setBusy(false);
-  };
-  return { busy, error, run };
-}
-
-function DecisionForm({ projectId, finding, onDone, onCancel }) {
-  const { busy, error, run } = useAction();
-  const decided = ['false_positive', 'accepted_risk', 'not_applicable', 'duplicate'].includes(finding.state) || finding.expired;
-  const choices = [
-    ...(finding.state === 'unconfirmed' ? ['fixed'] : []),
-    ...(!['fixed', 'duplicate'].includes(finding.state) ? ['false_positive', 'accepted_risk', 'not_applicable'] : []),
-    ...(decided ? ['reopened'] : []),
-    'note',
-  ];
-  const [form, setForm] = useState({ decision: choices[0], reason: '', person: '', owner: '', until: '' });
-  const field = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
-  const risk = form.decision === 'accepted_risk';
-
-  const save = (e) => {
-    e.preventDefault();
-    run(async () => {
-      await requestJson(`/projects/${projectId}/findings/${finding.id}/decisions`, {
-        method: 'POST',
-        body: JSON.stringify({
-          decision: form.decision, reason: form.reason, person: form.person,
-          ...(risk && { owner: form.owner, until: form.until }),
-        }),
-      });
-      await onDone();
-    });
-  };
-
-  return (
-    <form onSubmit={save} className="mt-2 grid gap-2 sm:grid-cols-2 text-xs font-medium text-slate-700">
-      <label>
-        Decision
-        <select {...field('decision')} className="input-field mt-1">
-          {choices.map((c) => <option key={c} value={c}>{c === 'reopened' ? (finding.state === 'duplicate' ? 'It is a separate problem' : 'Take the decision back') : EVENTS[c]}</option>)}
-        </select>
-      </label>
-      <label>Decided by<input required maxLength={200} {...field('person')} className="input-field mt-1" /></label>
-      {risk && <label>Owner of the risk<input required maxLength={200} {...field('owner')} className="input-field mt-1" /></label>}
-      {risk && <label>Accepted until<input required type="date" {...field('until')} className="input-field mt-1" /></label>}
-      <label className="sm:col-span-2">
-        Reason, shown in the report
-        <input required maxLength={2000} {...field('reason')} className="input-field mt-1" />
-      </label>
-      <div className="sm:col-span-2 flex gap-2">
-        <button type="submit" disabled={busy} className="btn-primary text-xs">{busy && <Loader2 size={14} className="animate-spin" />} Save</button>
-        <button type="button" onClick={onCancel} className="btn-secondary text-xs">Cancel</button>
-      </div>
-      {error && <p role="alert" className="sm:col-span-2 text-red-700">{error}</p>}
-    </form>
-  );
-}
-
-function FindingRow({ finding: f, projectId, onDone }) {
-  const [deciding, setDeciding] = useState(false);
-  return (
-    <li className="py-3 text-sm">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <span className={`badge ${SEVERITY_COLORS[f.severity]} capitalize mr-2`}>{f.severity}</span>
-          <span className="text-xs font-mono text-slate-500 break-all">{place(f)}</span>
-          <p className="mt-1 text-slate-800 break-words">{f.description}</p>
-          <p className="text-xs text-slate-600">
-            {EVENTS[f.state]} · first seen {day(f.first_seen)}
-            {f.fixed_at ? ` · fixed ${day(f.fixed_at)}` : ` · ${f.days_open} day${f.days_open === 1 ? '' : 's'} open`}
-          </p>
-          {f.expired && <p className="text-xs text-amber-800">The risk was accepted until {f.decision?.until}, so it counts as open again.</p>}
-          {f.note && <p className="text-xs text-slate-600 break-words">{f.note}</p>}
-          <details className="mt-1 text-xs text-slate-600">
-            <summary className="cursor-pointer">What happened</summary>
-            <ol className="mt-1 space-y-1">
-              {f.events.map((e, i) => (
-                <li key={i} className="break-words">
-                  {day(e.decided_on || e.at)} <span className="font-medium">{EVENTS[e.event]}</span>
-                  {e.commit && ` in ${e.commit.slice(0, 10)}`}{e.person && ` by ${e.person}`}{e.owner && `, owner ${e.owner}`}
-                  {e.until && `, until ${e.until}`}{e.reason && `: ${e.reason}`}
-                </li>
-              ))}
-            </ol>
-          </details>
-        </div>
-        {!deciding && <button type="button" onClick={() => setDeciding(true)} className="btn-secondary text-xs !px-2.5 !py-1.5">Decide</button>}
-      </div>
-      {deciding && (
-        <DecisionForm
-          projectId={projectId} finding={f} onCancel={() => setDeciding(false)}
-          onDone={async () => { await onDone(); setDeciding(false); }}
-        />
-      )}
-    </li>
-  );
-}
-
-// One decision of a person about every finding in a list.
-function DecideAll({ items, decision, label, projectId, onDone }) {
-  const { busy, error, run } = useAction();
-  const [form, setForm] = useState(null);
-  if (!form) {
-    return <button type="button" onClick={() => setForm({ person: '', reason: '' })} className="btn-secondary mt-2 text-xs">{label}...</button>;
-  }
-  const field = (name) => ({ value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value }) });
-  const save = (e) => {
-    e.preventDefault();
-    run(async () => {
-      await requestJson(`/projects/${projectId}/decisions`, {
-        method: 'POST', body: JSON.stringify({ ...form, decision, finding_ids: items.map((f) => f.id) }),
-      });
-      await onDone();
-      setForm(null);
-    });
-  };
-  return (
-    <form onSubmit={save} className="mt-2 grid gap-2 sm:grid-cols-2 text-xs font-medium text-slate-700">
-      <p className="sm:col-span-2 font-normal text-slate-600">
-        This records your decision on all {items.length.toLocaleString()} findings, {items.length > MAX_LISTED && `also those beyond the first ${MAX_LISTED}, `}
-        and they no longer count as open. The AI can be wrong, so look at the critical and high ones first. The CSV report lists them all.
-      </p>
-      <label>Decided by<input required maxLength={200} {...field('person')} className="input-field mt-1" /></label>
-      <label>Reason, shown in the report<input required maxLength={2000} {...field('reason')} className="input-field mt-1" /></label>
-      <div className="sm:col-span-2 flex gap-2">
-        <button type="submit" disabled={busy} className="btn-primary text-xs">
-          {busy && <Loader2 size={14} className="animate-spin" />} {label} ({items.length.toLocaleString()})
-        </button>
-        <button type="button" onClick={() => setForm(null)} className="btn-secondary text-xs">Cancel</button>
-      </div>
-      {error && <p role="alert" className="sm:col-span-2 text-red-700">{error}</p>}
-    </form>
-  );
-}
-
-function FindingSection({ title, help, items, open = false, all, ...row }) {
-  if (!items.length) return null;
-  return (
-    <details className="card" open={open}>
-      <summary className="cursor-pointer font-medium text-slate-900">{title} ({items.length.toLocaleString()})</summary>
-      {help && <p className="mt-1 text-xs text-slate-500">{help}</p>}
-      {all && items.length > 1 && <DecideAll items={items} {...all} {...row} />}
-      <ul className="mt-2 divide-y divide-slate-100">
-        {items.slice(0, MAX_LISTED).map((f) => <FindingRow key={f.id} finding={f} {...row} />)}
-        {items.length > MAX_LISTED && (
-          <li className="py-2 text-xs text-slate-500">{(items.length - MAX_LISTED).toLocaleString()} more in the CSV report</li>
-        )}
-      </ul>
-    </details>
-  );
-}
 
 function ChartTooltip({ active, payload }) {
   if (!active || !payload?.length) return null;
@@ -300,9 +132,8 @@ function ManageProject({ project, projects, onChanged, onGone }) {
   const url = `/projects/${project.id}`;
 
   return (
-    <details className="card" open={Boolean(project.same_as)}>
-      <summary className="cursor-pointer font-medium text-slate-900">Project settings</summary>
-      <div className="mt-3 space-y-4 text-sm text-slate-700">
+    <div className="card">
+      <div className="space-y-4 text-sm text-slate-700">
         {project.addresses.length > 0 && <p className="text-xs break-all">Scanned from: {project.addresses.join(', ')}</p>}
         <form
           onSubmit={(e) => { e.preventDefault(); run(async () => { await requestJson(url, { method: 'PATCH', body: JSON.stringify({ name }) }); await onChanged(); }); }}
@@ -354,9 +185,39 @@ function ManageProject({ project, projects, onChanged, onGone }) {
         </div>
         {error && <p role="alert" className="text-red-700">{error}</p>}
       </div>
-    </details>
+    </div>
   );
 }
+
+// A button that opens a small panel below it. A click outside or Escape closes it.
+function Menu({ icon: Icon, label, children }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (e.key === 'Escape' || (e.type === 'mousedown' && !box.current?.contains(e.target))) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="btn-secondary text-sm !px-3 !py-1.5">
+        <Icon size={16} /> {label} <ChevronDown size={14} />
+      </button>
+      {open && (
+        <div className="absolute left-0 sm:left-auto sm:right-0 z-20 mt-1 min-w-full rounded-lg border border-slate-200 bg-white p-2 shadow-md">
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const TABS = ['Findings', 'Trend and scans', 'Project settings'];
 
 // What became of every finding of a project. `onGone` is called after the project was deleted.
 export default function History({ projectId, onChanged, onGone }) {
@@ -365,6 +226,7 @@ export default function History({ projectId, onChanged, onGone }) {
   const [life, setLife] = useState(null);
   const [projects, setProjects] = useState([]);
   const [error, setError] = useState(null);
+  const [tab, setTab] = useState(TABS[0]);
 
   const query = new URLSearchParams(Object.entries(period).filter(([, v]) => v)).toString();
   const load = useCallback(async () => {
@@ -394,83 +256,93 @@ export default function History({ projectId, onChanged, onGone }) {
 
   const s = life.summary;
   const project = projects.find((p) => p.id === projectId);
-  const row = { projectId, onDone: changed };
   const tiles = [
     ['Open now', s.open], ['Not confirmed as fixed', s.unconfirmed, 'part of open'], ['Fixed', s.fixed], ['Came back', s.reopened],
     ['Accepted risks', s.accepted_risk], ['False positives', s.false_positive], ['Not applicable', s.not_applicable],
   ];
   return (
-    <div className="space-y-4">
-      <div className="card space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">History of {life.project}</h2>
-        <div className="flex flex-wrap items-end gap-3">
-          <form onSubmit={(e) => { e.preventDefault(); setPeriod({ start: draft.start.trim(), end: draft.end.trim() }); }} className="flex flex-wrap items-end gap-2">
-            {[['start', 'From'], ['end', 'To']].map(([key, label]) => (
-              <label key={key} className="text-xs font-medium text-slate-700">
-                {label}
-                <input value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} placeholder="2026-12-28 or v2.4" className="input-field mt-1 block !w-44" />
-              </label>
-            ))}
-            <button type="submit" className="btn-secondary text-sm">Show</button>
-          </form>
-          <div className="flex flex-wrap gap-2">
-            {FORMATS.map(([format, label]) => (
-              <button key={format} type="button" onClick={() => download(format)} className="btn-secondary text-sm" title={`Lifetime report as ${label}`}>
-                <Download size={16} /> {label}
-              </button>
-            ))}
-          </div>
+    <div className="space-y-4 text-sm text-slate-700">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-slate-900 break-words">{life.project}</h2>
+          <p className="mt-1 text-slate-600">{s.open.toLocaleString()} open{s.unconfirmed > 0 && `, of which ${s.unconfirmed.toLocaleString()} need confirming`}</p>
         </div>
-        <p className="text-xs text-slate-500">
-          {life.period}. Every scan of this project is matched with everything that was ever found. Findings in tests and documentation
-          ({s.open_elsewhere.toLocaleString()} open) and about speed and structure ({s.open_quality.toLocaleString()} open) are not listed here.
-          {s.duplicate > 0 && ` ${s.duplicate.toLocaleString()} turned out to be the same problem as another finding and count only once.`}
-        </p>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        {life.not_included.map((n) => <p key={n} className="text-xs text-amber-800">Not in the history. {n}</p>)}
+        <div className="flex flex-wrap gap-2">
+          <Menu icon={Calendar} label={life.period}>
+            {(close) => (
+              <form
+                onSubmit={(e) => { e.preventDefault(); setPeriod({ start: draft.start.trim(), end: draft.end.trim() }); close(); }}
+                className="w-56 space-y-3 p-2"
+              >
+                {[['start', 'From'], ['end', 'To']].map(([key, label]) => (
+                  <label key={key} className="block">
+                    {label}
+                    <input value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} placeholder="2026-12-28 or v2.4" className="input-field mt-1" />
+                  </label>
+                ))}
+                <button type="submit" className="btn-secondary text-sm !px-3 !py-1.5">Show</button>
+              </form>
+            )}
+          </Menu>
+          <Menu icon={Download} label="Report">
+            {(close) => FORMATS.map(([format, label]) => (
+              <button
+                key={format} type="button" onClick={() => { close(); download(format); }} title={`Lifetime report as ${label}`}
+                className="block w-full rounded-md px-3 py-1.5 text-left hover:bg-slate-100"
+              >{label}</button>
+            ))}
+          </Menu>
+        </div>
       </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
-        {tiles.map(([label, value, sub]) => (
-          <div key={label} className="card text-center !p-4">
-            <p className="text-2xl font-bold text-slate-900">{value.toLocaleString()}</p>
-            <p className="text-xs text-slate-600">{label}</p>
-            {sub && <p className="text-xs text-slate-500">{sub}</p>}
-          </div>
-        ))}
-      </div>
-
-      {life.scans.length > 0 && <Trend scans={life.scans} />}
-      <ScanTable life={life} {...row} />
-      {life.days_to_fix.length > 0 && (
-        <p className="card text-sm text-slate-700">
-          Median days to fix: {life.days_to_fix.map((d) => `${d.severity} ${d.median_days} (${d.fixes} fix${d.fixes === 1 ? '' : 'es'})`).join(', ')}
+      {error && <p role="alert" className="text-red-700">{error}</p>}
+      {life.not_included.map((n) => <p key={n} className="text-amber-800">Not in the history. {n}</p>)}
+      {project?.same_as && tab !== 'Project settings' && (
+        <p className="text-amber-800">
+          Another project is the same repository.{' '}
+          <button type="button" onClick={() => setTab('Project settings')} className="underline">Join them in the project settings</button>
         </p>
       )}
 
-      <FindingSection
-        title="The AI says these are fixed. Confirm them by hand" items={life.findings.filter((f) => f.ai_says_gone)} open {...row}
-        all={{ decision: 'fixed', label: 'Confirm all as fixed' }}
-        help="The AI looked for these exact problems again and did not find them. Its reason is with each one. They count as open until a person confirms the fix."
-      />
-      <FindingSection
-        title="The AI no longer sees these in code that did not change" items={life.findings.filter((f) => f.ai_takes_back)} {...row}
-        all={{ decision: 'not_applicable', label: 'Mark all as not applicable' }}
-        help="Nothing was fixed here, so either the first answer of the AI was wrong or the second. They count as open until a person decides."
-      />
-      <FindingSection
-        title="Not confirmed as fixed" items={life.findings.filter((f) => f.state === 'unconfirmed' && !f.ai_says_gone && !f.ai_takes_back)} open {...row}
-        help="No longer reported, but no scan could show that they are gone. They count as open until a scan or a person settles them."
-      />
-      <FindingSection title="Open" items={life.findings.filter((f) => f.state === 'open')} open {...row} />
-      <FindingSection title="Came back after a fix" items={life.reopened} {...row} />
-      <FindingSection title="Accepted or set aside" items={life.decided.filter((f) => !isOpen(f))} {...row} />
-      <FindingSection
-        title="Merged into another finding" items={life.findings.filter((f) => f.state === 'duplicate')} {...row}
-        help="The AI says that each of these is the same problem as another open finding, which is named with it. Only that one is counted. If one is a problem of its own, press Decide."
-      />
-      <FindingSection title="Fixed" items={life.findings.filter((f) => f.state === 'fixed')} {...row} />
-      {project && <ManageProject key={`${project.id}${project.name}${project.same_as}`} project={project} projects={projects} onChanged={changed} onGone={onGone} />}
+      <div className="flex gap-6 border-b border-slate-200">
+        {TABS.map((name) => (
+          <button
+            key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
+            className={`-mb-px border-b-2 pb-2.5 ${tab === name ? 'border-blue-600 font-medium text-slate-900' : 'border-transparent text-slate-600 hover:text-slate-900'}`}
+          >{name}</button>
+        ))}
+      </div>
+
+      {tab === 'Findings' && (
+        <>
+          <Findings life={life} projectId={projectId} onDone={changed} />
+          <p className="text-slate-500">
+            Not listed here: open findings in tests and documentation ({s.open_elsewhere.toLocaleString()}) and about speed and structure ({s.open_quality.toLocaleString()}).
+          </p>
+        </>
+      )}
+      {tab === 'Trend and scans' && (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+            {tiles.map(([label, value, sub]) => (
+              <div key={label} className="card text-center !p-4">
+                <p className="text-2xl font-bold text-slate-900">{value.toLocaleString()}</p>
+                <p className="text-xs text-slate-600">{label}</p>
+                {sub && <p className="text-xs text-slate-500">{sub}</p>}
+              </div>
+            ))}
+          </div>
+          {life.scans.length > 0 && <Trend scans={life.scans} />}
+          <ScanTable life={life} projectId={projectId} onDone={changed} />
+          {life.days_to_fix.length > 0 && (
+            <p className="card">
+              Median days to fix: {life.days_to_fix.map((d) => `${d.severity} ${d.median_days} (${d.fixes} fix${d.fixes === 1 ? '' : 'es'})`).join(', ')}
+            </p>
+          )}
+        </>
+      )}
+      {tab === 'Project settings' && project && (
+        <ManageProject key={`${project.id}${project.name}${project.same_as}`} project={project} projects={projects} onChanged={changed} onGone={onGone} />
+      )}
     </div>
   );
 }
