@@ -137,7 +137,7 @@ Scans of the same product form a **project**. After each scan, Clarix matches th
   - **The same problem as another open finding:** the two become one, with the earlier date. The other one is listed under **Merged into another finding** and no longer counted. A security, critical or high finding never goes into a lesser one. Press **Decide** on it if it is a problem of its own.
   - **Gone:** it is listed under **The AI says these are fixed**, with the reason, and still counts as open until a person confirms it. If the code did not change, it is listed as one that **the AI no longer sees**, because nothing was fixed. You can confirm a whole list at once, with your name and reason.
   - **Not asked or not clear:** it stays "not confirmed". When its file did not change and the AI reported nothing new there, nothing happens to it.
-- **What this check costs.** The model that reads the files does it, for at most about $2 in each scan (`OLD_FINDINGS_MAX_COST_USD`), inside the spending limit of the scan. The worst findings go first, and the rest wait for the next scan. The estimate before a rescan includes it.
+- **What this check costs.** The model that reads the files does it, for at most about $2 in each scan (`OLD_FINDINGS_MAX_COST_USD`), inside the spending limit of the scan. The worst findings go first, and the rest wait for the next scan. The estimates before a rescan and before resuming include it.
 - **Deleting a scan** deletes its report. The history keeps what it found, without code. Deleting the project deletes all of it, but keeps the false-positive marks.
 
 The first start after an update copies the database to `clarix-before-v2-….db` in `DATA_DIR` and then upgrades it. The scans that are stored already become the start of the history. The copy holds your old reports, so delete it when you no longer need it.
@@ -239,6 +239,8 @@ A scan that was cancelled, failed, or stopped with the server shows a **Resume**
 
 Your API key and GitHub token are never saved. Enter them again in **Analysis Settings** before resuming, unless they are set on the server.
 
+If the scan uses AI, Clarix first shows the estimated cost and lets you set a spending limit for this run. The estimate is for what is left, or, when the scan never finished, for everything, based on the scan before it.
+
 ### Scan API
 
 | | |
@@ -247,7 +249,8 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `GET /api/scans` | List scans |
 | `GET /api/scans/{id}` | Status and progress |
 | `GET /api/scans/{id}/report` | Latest report |
-| `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none |
+| `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none. If the scan uses AI, send `confirm_cost: true`, and optionally `max_cost_usd` |
+| `GET /api/scans/{id}/resume` | Whether resuming uses AI, and what it would cost |
 | `GET /api/scans/{id}/ai-review` | How many application files the AI has read, and what the rest would cost with each model |
 | `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `llm_deep_model`, `max_cost_usd` and `api_key` |
 | `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |

@@ -37,7 +37,7 @@ import { MarkList } from './FalsePositives';
 import FixPlan from './FixPlan';
 import History from './History';
 import LoadTests from './LoadTests';
-import RescanConfirm from './RescanConfirm';
+import CostConfirm from './CostConfirm';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
 import FileExplorer from './FileExplorer';
@@ -161,7 +161,7 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
 
       {rescanError && <p role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{rescanError}</p>}
       {rescanEstimate && onRescan && (
-        <RescanConfirm estimate={rescanEstimate} onStart={onRescan} onClose={() => setRescanEstimate(null)} />
+        <CostConfirm estimate={rescanEstimate} onStart={onRescan} onClose={() => setRescanEstimate(null)} />
       )}
 
       {error && <p role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{error}</p>}

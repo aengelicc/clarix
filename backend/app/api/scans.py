@@ -11,10 +11,10 @@ from app.core.fp_models import FindingMark, FPMark
 from app.core.models import (
     AIReviewRequest,
     AnalyzeRequest,
+    ConfirmedRequest,
     PlanRequest,
     ProjectReport,
     RescanRequest,
-    ResumeRequest,
     ScanSummary,
 )
 from app.services import fp_store, history, load_jobs, projects, scans
@@ -25,6 +25,7 @@ from app.services.ai_review import (
     add_costs,
     estimate,
     estimate_rescan,
+    estimate_resume,
     models,
 )
 from app.services.audit_report import build_audit_report
@@ -45,8 +46,8 @@ from app.services.topic_review import OldFinding, estimate_old_check
 router = APIRouter()
 
 _NO_LIMIT = 1_000_000  # files
-_ASK_FIRST = ("This scan uses AI, which costs money. Reload the page and press Rescan to see the estimate first. "
-              "With the API, send confirm_cost or without_ai.")
+_ASK_FIRST = ("This scan uses AI, which costs money. Reload the page to see the estimate before it starts. "
+              "With the API, send confirm_cost.")
 _BUSY = "This scan is still running. Cancel it first."
 
 
@@ -97,15 +98,53 @@ def get_scan_report(scan_id: str):
 
 
 @router.post("/scans/{scan_id}/resume", response_model=ScanSummary, status_code=202)
-def resume_scan(scan_id: str, keys: ResumeRequest, http_request: Request):
+def resume_scan(scan_id: str, body: ConfirmedRequest, http_request: Request):
     """Run a scan again with its settings, reusing the AI replies it already has.
 
     Keys are never saved, so send them again unless the server has its own.
+    A scan with AI is refused without `confirm_cost`, so that nothing is spent by accident.
     """
+    request = _request(scan_id)
+    changes = {"api_key": body.api_key, "github_pat": body.github_pat, **_confirmed(request, body)}
+    return _resume(scan_id, request.model_copy(update=changes), http_request)
+
+
+@router.get("/scans/{scan_id}/resume", response_model=RescanEstimate)
+def estimate_resuming(scan_id: str):
+    """Whether resuming uses the AI, and what it can cost. Costs nothing."""
+    request, scan = _request(scan_id), _get(scan_id)
+    if scan_mode(request) == "static":
+        return RescanEstimate(uses_ai=False)
+    report, earlier = _report_or_none(scan_id), _report_or_none(scans.previous_id(scan_id))
+    provider, model, deep_model = _provider_and_models(request)
+    found = estimate_resume(report, earlier, scan.updated_at, request, provider, model, deep_model)
+    return _add_old_check(found, scan_id, report or earlier, request)
+
+
+def _request(scan_id: str) -> AnalyzeRequest:
     request = scans.get_request(scan_id)
     if not request:
         raise HTTPException(status_code=404, detail="Scan not found.")
-    return _resume(scan_id, request.model_copy(update=keys.model_dump()), http_request)
+    return request
+
+
+def _confirmed(request: AnalyzeRequest, body: ConfirmedRequest) -> dict[str, float | None]:
+    """The spending limit to change. Refuses a scan with AI when nobody said yes to the cost."""
+    if scan_mode(request) == "static":
+        return {}
+    if not body.confirm_cost:
+        raise HTTPException(status_code=409, detail=_ASK_FIRST)
+    return {"max_cost_usd": body.max_cost_usd} if "max_cost_usd" in body.model_fields_set else {}
+
+
+def _provider_and_models(request: AnalyzeRequest) -> tuple[str, str, str | None]:
+    provider = (request.llm_provider or settings.llm_provider).lower()
+    return provider, *choose_models(provider, request.llm_model, request.llm_deep_model)
+
+
+def _report_or_none(scan_id: str | None) -> ProjectReport | None:
+    text = scans.get_report(scan_id) if scan_id else None
+    return load_report(text) if text else None
 
 
 def _resume(scan_id: str, request: AnalyzeRequest, http_request: Request) -> ScanSummary:
@@ -123,17 +162,9 @@ def rescan(scan_id: str, body: RescanRequest, http_request: Request):
 
     A scan with AI is refused without `confirm_cost`, so that nothing is spent by accident.
     """
-    request = scans.get_request(scan_id)
-    if not request:
-        raise HTTPException(status_code=404, detail="Scan not found.")
-    changes: dict[str, str | float | None] = {"api_key": body.api_key, "github_pat": body.github_pat, "label": None}
-    if body.without_ai:
-        changes["analysis_mode"] = "static"
-    elif scan_mode(request) != "static":
-        if not body.confirm_cost:
-            raise HTTPException(status_code=409, detail=_ASK_FIRST)
-        if "max_cost_usd" in body.model_fields_set:
-            changes["max_cost_usd"] = body.max_cost_usd
+    request = _request(scan_id)
+    changes = {"api_key": body.api_key, "github_pat": body.github_pat, "label": None,
+               **({"analysis_mode": "static"} if body.without_ai else _confirmed(request, body))}
     return start_scan(request.model_copy(update=changes), http_request)
 
 
@@ -148,25 +179,23 @@ def _old_check(report: ProjectReport, old: list[OldFinding], model: str) -> tupl
     return estimate_old_check(files, old, model, settings.old_findings_max, settings.old_findings_max_cost_usd)
 
 
-@router.get("/scans/{scan_id}/rescan", response_model=RescanEstimate)
-def estimate_scanning_again(scan_id: str):
-    """Whether scanning again uses the AI, and what it can cost. Costs nothing."""
-    request = scans.get_request(scan_id)
-    if not request:
-        raise HTTPException(status_code=404, detail="Scan not found.")
-    if scan_mode(request) == "static":
-        return RescanEstimate(uses_ai=False)
-    provider = (request.llm_provider or settings.llm_provider).lower()
-    text = scans.get_report(scan_id)
-    report = load_report(text) if text else None
-    model, deep_model = choose_models(provider, request.llm_model, request.llm_deep_model)
-    found = estimate_rescan(report, request, provider, model, deep_model)
+def _add_old_check(found: RescanEstimate, scan_id: str, report: ProjectReport | None, request: AnalyzeRequest) -> RescanEstimate:
     if report and request.analysis_mode != "bundle" and found.requests:
-        found.old_findings, requests, found.old_findings_cost_usd = _old_check(
-            report, _open_ai_findings(scan_id), model)
+        found.old_findings, requests, found.old_findings_cost_usd = _old_check(report, _open_ai_findings(scan_id), found.model)
         found.requests += requests
         found.cost_usd = add_costs([found.cost_usd, found.old_findings_cost_usd])
     return found
+
+
+@router.get("/scans/{scan_id}/rescan", response_model=RescanEstimate)
+def estimate_scanning_again(scan_id: str):
+    """Whether scanning again uses the AI, and what it can cost. Costs nothing."""
+    request = _request(scan_id)
+    if scan_mode(request) == "static":
+        return RescanEstimate(uses_ai=False)
+    provider, model, deep_model = _provider_and_models(request)
+    report = _report_or_none(scan_id)
+    return _add_old_check(estimate_rescan(report, request, provider, model, deep_model), scan_id, report, request)
 
 
 @router.get("/ai-models", response_model=list[AIModel])
