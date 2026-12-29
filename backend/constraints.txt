@@ -1,8 +1,5 @@
 # The versions that the tests and the Docker image use. Dependabot raises them.
 # Bandit and Ruff are scanners, so theirs are in app/data/scanners/python.
-
-    with strategy, WheelFile(wheel_path, "w") as wheel_obj:
-  !!
 anthropic==2.25.0
 fastapi==0.170.1
 GitPython==3.2.1
