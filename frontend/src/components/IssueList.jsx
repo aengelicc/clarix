@@ -253,7 +253,7 @@ export default function IssueList({ issues, title, marks, notChecked = false }) 
                 {issue.code_snippet && (
                   <div className="mt-3">
                     <h4 className="text-xs font-medium text-slate-500 mb-1.5 uppercase tracking-wider">Code Snippet</h4>
-                    <pre className="bg-slate-900 text-slate-100 p-3 rounded-lg text-xs overflow-x-auto">
+                    <pre className="bg-code text-code-text p-3 rounded-lg text-xs overflow-x-auto">
                       <code>{issue.code_snippet}</code>
                     </pre>
                   </div>

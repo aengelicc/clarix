@@ -3,6 +3,22 @@
 @tailwind utilities;
 
 @layer base {
+  /* The HTML report uses the same light colors. */
+  :root {
+    --severity-low: #84b9f3;
+    --severity-medium: #338ced;
+    --severity-high: #1b64be;
+    --severity-critical: #0e3d7e;
+  }
+  @media screen {
+    .dark {
+      color-scheme: dark;
+      --severity-low: #2f6cbd;
+      --severity-medium: #5596e6;
+      --severity-high: #8fbdf5;
+      --severity-critical: #d6e8fd;
+    }
+  }
   body {
     @apply bg-slate-50 text-slate-900 antialiased;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -47,12 +63,12 @@
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: rgb(var(--slate-100));
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: rgb(var(--slate-300));
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: rgb(var(--slate-400));
 }

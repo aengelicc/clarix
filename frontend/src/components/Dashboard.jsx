@@ -16,7 +16,7 @@ class TabErrorBoundary extends Component {
             <h3 className="font-semibold text-lg">Render error in this tab</h3>
           </div>
           <p className="text-red-600 text-sm mb-3">{this.state.error.message}</p>
-          <pre className="text-xs bg-slate-900 text-slate-200 p-4 rounded-lg overflow-auto max-h-48 whitespace-pre-wrap">
+          <pre className="text-xs bg-code text-code-text p-4 rounded-lg overflow-auto max-h-48 whitespace-pre-wrap">
             {this.state.error.stack}
           </pre>
         </div>

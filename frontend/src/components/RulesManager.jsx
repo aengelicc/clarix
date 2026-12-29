@@ -200,7 +200,7 @@ function RuleRow({ rule, expanded, onToggleExpand, onToggleEnabled, onEdit, onDe
           title={rule.enabled ? 'Disable' : 'Enable'}
           className={`w-9 h-5 rounded-full transition-colors flex-shrink-0 inline-flex items-center p-0.5 ${rule.enabled ? 'bg-green-500' : 'bg-slate-300'}`}
         >
-          <span className={`w-4 h-4 bg-white rounded-full shadow transition-transform ${rule.enabled ? 'translate-x-4' : 'translate-x-0'}`} />
+          <span className={`w-4 h-4 bg-[white] rounded-full shadow transition-transform ${rule.enabled ? 'translate-x-4' : 'translate-x-0'}`} />
         </button>
 
         {/* Name + badges */}

@@ -43,6 +43,7 @@ export default function ProjectOverview({ report }) {
                     outerRadius={90}
                     paddingAngle={3}
                     dataKey="value"
+                    stroke="rgb(var(--surface))"
                   >
                     {langData.map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
@@ -50,7 +51,8 @@ export default function ProjectOverview({ report }) {
                   </Pie>
                   <Tooltip 
                     formatter={(value, name, props) => [`${value} files (${props.payload.lines} lines)`, name]}
-                    contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0' }}
+                    contentStyle={{ borderRadius: '8px', border: '1px solid rgb(var(--slate-200))', background: 'rgb(var(--surface))' }}
+                    itemStyle={{ color: 'rgb(var(--slate-700))' }}
                   />
                   <Legend />
                 </PieChart>
