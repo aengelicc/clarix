@@ -279,12 +279,21 @@ def check(read: Callable[[str], str] | None = None) -> UpdateReport:
 
 
 def last() -> UpdateReport | None:
-    """The answer of the last check, unless Clarix was updated since."""
+    """The answer of the last check, unless Clarix or a scanner that it names was updated since."""
     try:
         saved = _saved.read()
-        return UpdateReport(**saved["report"]) if saved.get("version") == installed().version else None
+        report = UpdateReport(**saved["report"]) if saved.get("version") == installed().version else None
     except (StoreError, ValidationError, KeyError, TypeError):
         return None  # it is only a copy, and the next check replaces it
+    return None if report and _scanner_changed(report) else report
+
+
+def _scanner_changed(report: UpdateReport) -> bool:
+    """Whether a scanner that was old or missing is not any more. Asks only those, because some take seconds to answer."""
+    before = {s.id: s.installed for s in report.scanners if s.state == "newer" or s.installed is None}
+    scanners = [s for s in SCANNERS if s.id in before]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return any(version != before[s.id] for s, version in zip(scanners, pool.map(installed_version, scanners), strict=True))
 
 
 def daily() -> UpdateReport | None:
