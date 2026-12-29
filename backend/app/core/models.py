@@ -368,12 +368,15 @@ class ResumeRequest(BaseModel):
     api_key: str | None = None
 
 
-class RescanRequest(ResumeRequest):
-    """A scan with AI costs money, so scanning again needs `confirm_cost`, or `without_ai`."""
+class ConfirmedRequest(ResumeRequest):
+    """A scan with AI costs money, so running it again needs `confirm_cost`."""
     confirm_cost: bool = False
-    without_ai: bool = False
     # Leave it out to keep the limit of the earlier scan. null means no limit.
     max_cost_usd: float | None = Field(None, gt=0)
+
+
+class RescanRequest(ConfirmedRequest):
+    without_ai: bool = False  # free, so it needs no `confirm_cost`
 
 
 class AIReviewRequest(ResumeRequest):

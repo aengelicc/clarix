@@ -234,6 +234,8 @@ A scan that was cancelled, failed, or stopped with the server shows a **Resume**
 
 Your API key and GitHub token are never saved. Enter them again in **Analysis Settings** before resuming, unless they are set on the server.
 
+If the scan uses AI, Clarix first shows the estimated cost and lets you set a spending limit for this run. The estimate is for what is left, or, when the scan never finished, for everything, based on the scan before it.
+
 ### Scan API
 
 | | |
@@ -242,7 +244,8 @@ Your API key and GitHub token are never saved. Enter them again in **Analysis Se
 | `GET /api/scans` | List scans |
 | `GET /api/scans/{id}` | Status and progress |
 | `GET /api/scans/{id}/report` | Latest report |
-| `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none |
+| `POST /api/scans/{id}/resume` | Resume; send `api_key` and `github_pat` if the server has none. If the scan uses AI, send `confirm_cost: true`, and optionally `max_cost_usd` |
+| `GET /api/scans/{id}/resume` | Whether resuming uses AI, and what it would cost |
 | `GET /api/scans/{id}/ai-review` | How many application files the AI has read, and what the rest would cost with each model |
 | `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `llm_deep_model`, `max_cost_usd` and `api_key` |
 | `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |
