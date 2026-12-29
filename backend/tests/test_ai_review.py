@@ -390,6 +390,61 @@ def test_the_rescan_estimate_follows_the_settings_of_the_scan(tmp_path):
     assert ai_review.estimate_rescan(None, AnalyzeRequest(source="x"), "openai", "gpt-4o").cost_usd is None
 
 
+# --- resuming --------------------------------------------------------------------
+
+
+def test_resuming_with_ai_needs_a_yes(tmp_path, monkeypatch):
+    _write(tmp_path, 2)
+    client, first, made, _ = _again(monkeypatch, tmp_path, max_cost_usd=5)
+
+    def resume(**options):
+        return client.post(f"/api/scans/{first}/resume", json=options)
+    found = client.get(f"/api/scans/{first}/resume").json()
+    assert (found["uses_ai"], found["max_cost_usd"]) == (True, 5)
+    for options in ({}, {"api_key": "secret"}, {"max_cost_usd": 2}):
+        assert resume(**options).status_code == 409
+    assert not made and scans.get(first).status == "completed"
+    for options, limit in (({}, 5), ({"max_cost_usd": 1}, 1), ({"max_cost_usd": None}, None)):
+        made.clear()
+        assert resume(confirm_cost=True, api_key="secret", **options).status_code == 202
+        _wait(first)
+        assert {(args[1], args[3]) for args in made} == {("secret", limit)}
+    assert scans.get_request(first).api_key is None
+
+
+def test_resuming_without_ai_needs_no_yes(tmp_path):
+    _write(tmp_path, 1)
+    client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000))
+    first = client.post("/api/scans", json={"source": str(tmp_path), "source_type": "local", "analysis_mode": "static"}).json()["id"]
+    _wait(first)
+    assert client.get(f"/api/scans/{first}/resume").json()["uses_ai"] is False
+    assert client.post(f"/api/scans/{first}/resume", json={}).status_code == 202
+    _wait(first)
+
+
+def test_the_resume_estimate_covers_what_is_left(tmp_path):
+    _write(tmp_path, 6)
+    report = _scan(tmp_path, _client(), "per_file", max_ai_files=4)
+    [failed] = [fa for fa in report.file_analyses if fa.file_path == "m001.py"]
+    failed.ai_status = "failed"
+    request = AnalyzeRequest(source="x", max_files=4)
+    now, old = report.generated_at, "2020-01-01T00:00:00+00:00"
+
+    def found(own, before, stopped_at=now, request=request):
+        return ai_review.estimate_resume(own, before, stopped_at, request, "anthropic", SONNET)
+    everything = ai_review.estimate_rescan(report, request, "anthropic", SONNET)
+    left = found(report, None)
+    assert (left.files, left.only_left) == (1, True)  # and not the two files over the limit
+    assert 0 < left.cost_usd < everything.cost_usd
+    # A scan that never finished: the scan before it says what everything costs.
+    unfinished = found(None, report)
+    assert (unfinished.files, unfinished.only_left, unfinished.saved_replies) == (4, False, True)
+    assert unfinished.cost_usd == everything.cost_usd and not found(None, report, old).saved_replies
+    assert found(None, None).cost_usd is None
+    report.generated_at = old  # its replies are gone
+    assert (found(report, None).files, found(report, None).only_left) == (4, False)
+
+
 # --- what counts -------------------------------------------------------------------
 
 
