@@ -23,6 +23,13 @@ _SCANNER_NAMES = {s.id: s.name for s in SCANNERS}
 
 # The start of the reason when the AI says that a finding of its own is fixed.
 AI_SAYS_GONE = "The AI looked for this exact problem and did not find it any more."
+CONFIRM_FIX = " Confirm the fix by hand."
+# The same, when the code did not change. Then it was not fixed, and may never have been a problem.
+AI_TAKES_BACK = "The code has not changed, but the AI looked again and no longer sees this problem."
+
+
+# The start of the reason when two findings turned out to be one.
+SAME_PROBLEM = "The AI says that this is the same problem as another open finding in this file"
 
 
 class ComparedFinding(BaseModel):
@@ -145,8 +152,13 @@ class Coverage:
         if not answer or answer.answer == "present":
             return None
         if answer.answer == "gone":
-            return f"{AI_SAYS_GONE} {answer.reason}".strip() + " Confirm the fix by hand."
+            return f"{AI_SAYS_GONE} {answer.reason}".strip() + CONFIRM_FIX
         return f"The AI was asked about this exact problem and could not settle it. {answer.reason}".strip()
+
+    def same_problem(self, issue: Issue) -> str:
+        """The description of the finding that stands for this AI finding now, when the AI said that both are the same problem."""
+        answer = self.answers.get((path_of(issue), issue.category, issue.description)) if issue.source == "llm" else None
+        return answer.same_as if answer else ""
 
     def why_not_checked(self, issue: Issue, rules_before: Mapping[str, str]) -> str | None:
         """The reason that this scan could have missed the finding, or None if it looked for it.
@@ -272,6 +284,9 @@ def compare(earlier: ProjectReport, later: ProjectReport) -> Comparison:
     result.accepted = [marks[id(b)] for _, b in hidden.pairs]
 
     for issue in hidden.earlier:
+        if same := now.same_problem(issue):
+            result.remaining.append(ComparedFinding(issue=issue, reason=f"{SAME_PROBLEM}: {same}"))
+            continue
         before, after = old.files.get(path_of(issue)), now.files.get(path_of(issue))
         if issue.source == "llm" and not now.ai_answer(issue) and before and after and before.sha256 and before.sha256 == after.sha256:
             result.unconfirmed.append(ComparedFinding(

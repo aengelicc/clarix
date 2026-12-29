@@ -20,17 +20,17 @@ from app.core.models import (
 )
 from app.services.ai_review import describe_models
 from app.services.compare import ComparedFinding, Comparison, facts, findings
-from app.services.frameworks import Framework, checklist, in_report, of_checklist
+from app.services.frameworks import Framework, checklist, in_report, reported
 from app.services.load_test import LoadTestResult
 from app.services.sarif import CLARIX_VERSION
 
-_STATUS = {
+STATUS = {
     "fail": "Findings",
     "no_findings": "No findings",
     "incomplete": "Not fully checked",
     "not_checked": "Not checked",
 }
-_SCANNER_STATUS = {
+SCANNER_STATUS = {
     "completed": "Ran", "partial": "Ran, some files not read", "failed": "Failed", "missing": "Not installed",
     "not_applicable": "No files for it to check",
 }
@@ -104,13 +104,13 @@ def _accepted_table(items: Sequence[SuppressedFinding]) -> str:
     ])
 
 
-_ROUTE_STATUS = {"guarded": "Has a check", "open": "No check found", "unknown": "Unknown"}
+ROUTE_STATUS = {"guarded": "Has a check", "open": "No check found", "unknown": "Unknown"}
 _MAX_ROUTES = 500
 
 
 def _routes(routes: Sequence[WebRoute]) -> str:
     rows = [(escape(r.method), f"<code>{escape(r.path)}</code>", _code(r),
-             _ROUTE_STATUS[r.status] + (", meant for everyone" if r.status == "open" and r.public else ""),
+             ROUTE_STATUS[r.status] + (", meant for everyone" if r.status == "open" and r.public else ""),
              escape(", ".join(f"{c.name} ({c.where}{'' if c.sure else ', may not always apply'})" for c in r.checks)))
             for r in sorted(routes, key=lambda r: r.status == "guarded")[:_MAX_ROUTES]]
     more = f"<p>{len(routes) - _MAX_ROUTES:,} more are in the JSON report.</p>" if len(routes) > _MAX_ROUTES else ""
@@ -126,7 +126,7 @@ def _by_severity(issues: Iterable[Issue]) -> list[str]:
 _MAX_ELSEWHERE = 200
 
 
-def _is_quality(issue: Issue) -> bool:
+def is_quality(issue: Issue) -> bool:
     """Speed and structure, which are not security findings and concern no control."""
     return issue.category in (Category.PERFORMANCE, Category.REFACTORING, Category.ARCHITECTURE)
 
@@ -202,12 +202,10 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     coverage = report.coverage
     if not coverage:
         raise ValueError("This report was made by a version of Clarix that did not record what it checked. Scan again.")
-    if chosen and not checklist(report, chosen):
-        raise ValueError(f"This scan did not check {chosen.name}. Scan again and choose it.")
-    frameworks = [chosen] if chosen else [of_checklist(c) for c in report.checklists]
+    frameworks = reported(report, framework)
 
     def wanted(issue: Issue) -> bool:
-        return bool(chosen.refs_of(issue)) if chosen else not _is_quality(issue)
+        return bool(chosen.refs_of(issue)) if chosen else not is_quality(issue)
 
     def in_app(issue: Issue) -> bool:
         return issue.area == "app"
@@ -217,8 +215,8 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
 
     current = [i for i in findings(report) if wanted(i) and in_app(i)]
     elsewhere = [i for i in findings(report) if wanted(i) and not in_app(i)]
-    quality = [i for i in findings(report) if _is_quality(i)]
-    other = sum(not wanted(i) and not _is_quality(i) for i in findings(report))
+    quality = [i for i in findings(report) if is_quality(i)]
+    other = sum(not wanted(i) and not is_quality(i) for i in findings(report))
     accepted = [s for s in coverage.suppressed if wanted(s.issue)]
     unconfirmed = pick(comparison.unconfirmed) if comparison else []
     scope = chosen.name if chosen else "All frameworks"
@@ -287,7 +285,7 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
     out.append(_table(("Item", "Value"), details))
     if coverage.scanners:
         out.append(_table(("Scanner", "Version", "Result"), [
-            (escape(s.name), escape(s.version or "Not reported"), escape(_SCANNER_STATUS[s.status])
+            (escape(s.name), escape(s.version or "Not reported"), escape(SCANNER_STATUS[s.status])
              + (f": {escape(s.detail)}" if s.detail else "")) for s in coverage.scanners
         ]))
 
@@ -295,14 +293,12 @@ def build_audit_report(report: ProjectReport, comparison: Comparison | None = No
 
     # --- controls
     out.append("<h2>4. Controls</h2>")
-    for used in report.checklists:
-        if chosen and used.framework != chosen.id:
-            continue
+    for used in (checklist(report, f) for f in frameworks):
         out.append(f"<h3>{escape(used.name)}</h3>")
         if used.upcoming:
             out.append(f"<p class='note'>{escape(used.upcoming)}</p>")
         out.append(_table(("Control", "Title", "Result", "Findings", "Worst"), [
-            (escape(c.section), escape(c.title), _STATUS.get(c.status, "Not checked") + (f". {escape(c.reason)}" if c.reason else ""),
+            (escape(c.section), escape(c.title), STATUS.get(c.status, "Not checked") + (f". {escape(c.reason)}" if c.reason else ""),
              str(c.findings_count), escape((c.worst_severity or "").capitalize())) for c in used.items
         ]))
 

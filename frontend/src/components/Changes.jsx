@@ -90,7 +90,7 @@ export default function Changes({ scanId, scans, checklists, framework: initial 
           </button>
         </div>
         <p className="text-xs text-slate-500">
-          The audit report is one HTML file with the scope, tools, gaps, controls and findings. Open it and print it to get a PDF.
+          The audit report is one HTML file with the scope, tools, gaps, controls and findings. For PDF or Word, press Report at the top.
           The framework applies to the audit report only.
         </p>
         {!earlier.length && (

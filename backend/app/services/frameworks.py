@@ -113,8 +113,19 @@ def of_checklist(checklist: Checklist) -> Framework:
     return replace(known, id=checklist.framework, name=checklist.name)
 
 
-def checklist(report: ProjectReport, framework: Framework) -> Checklist | None:
-    return next((c for c in report.checklists if c.framework == framework.id), None)
+def checklist(report: ProjectReport, framework: Framework) -> Checklist:
+    if found := next((c for c in report.checklists if c.framework == framework.id), None):
+        return found
+    raise ValueError(f"This scan did not check {framework.name}. Scan again and choose it.")
+
+
+def reported(report: ProjectReport, key: str | None) -> list[Framework]:
+    """The chosen framework, or all that the scan reported on."""
+    chosen = in_report(report, key)
+    if not chosen:
+        return [of_checklist(c) for c in report.checklists]
+    checklist(report, chosen)
+    return [chosen]
 
 
 def to_scan(chosen: Iterable[str], uses_ai: bool) -> list[Framework]:

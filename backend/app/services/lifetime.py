@@ -13,11 +13,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.core.models import SEVERITY_ORDER, Category, Issue, ScanCoverage
+from app.core.models import SEVERITY_ORDER, Issue, ScanCoverage
 from app.services import database, history
 from app.services.ai_review import describe_models
-from app.services.compare import AI_SAYS_GONE, path_of
+from app.services.compare import AI_SAYS_GONE, AI_TAKES_BACK, path_of
 from app.services.history import DECIDED, Finding, HistoryError, by_severity, state_on
+from app.services.topic_review import QUALITY
 
 _OLDEST = 20
 
@@ -55,6 +56,7 @@ class LifetimeFinding(BaseModel):
     note: str = ""  # the latest note, or why it is not confirmed
     decision: Happened | None = None  # the one that counts now
     ai_says_gone: bool = False  # not confirmed, and the AI looked for this exact problem again
+    ai_takes_back: bool = False  # the same, but the code did not change, so it was not fixed
     expired: bool = False  # it was an accepted risk, and the date has passed
     events: list[Happened] = Field(default_factory=list)  # without scans that only saw it again
 
@@ -115,7 +117,8 @@ class Summary(BaseModel):
     open_by_severity: dict[str, int]
     unconfirmed: int = 0  # part of open
     unconfirmed_ai: int = 0  # part of unconfirmed
-    found: int = 0
+    found: int = 0  # without duplicates
+    duplicate: int = 0  # the same problem as another finding, so counted there
     fixed: int = 0  # and still fixed
     reopened: int = 0
     accepted_risk: int = 0
@@ -154,7 +157,7 @@ def _days(start: str, end: str) -> int:
 
 
 def _counts(issue: Issue) -> Literal["app", "elsewhere", "quality"]:
-    if issue.category in (Category.PERFORMANCE, Category.REFACTORING, Category.ARCHITECTURE):
+    if issue.category in QUALITY:
         return "quality"
     return "app" if issue.area == "app" else "elsewhere"
 
@@ -218,7 +221,8 @@ class _Track:
         self.state = "open" if event in ("opened", "reopened") else event
         self.until = e["until"] if event == "accepted_risk" else None
         if event == "opened":
-            self.first_commit = commit
+            # A duplicate that was merged into this one can be older.
+            self.first_commit = commit if e["at"] <= self.finding.first_seen else None
             self.note = e["reason"]
         elif event == "reopened":
             self.decision = None
@@ -229,6 +233,8 @@ class _Track:
                 if self.fix:
                     self.fix.came_back = e["at"]
             self.fix = None
+        elif event == "duplicate":
+            self.note = e["reason"]
         elif event == "unconfirmed":
             self.note = self.why_unconfirmed = e["reason"]
         elif event in DECIDED:
@@ -261,7 +267,8 @@ class _Track:
             fixed_at=self.fix.fixed_at if self.fix else None, fixed_commit=self.fix.fixed_commit if self.fix else None,
             days_open=self.fix.days_open if self.fix else _days(self.opened_at, end), times_reopened=self.reopened,
             note=self.note, decision=self.decision,
-            ai_says_gone=state == "unconfirmed" and self.why_unconfirmed.startswith(AI_SAYS_GONE), expired=state != self.state, events=self.happened,
+            ai_says_gone=state == "unconfirmed" and self.why_unconfirmed.startswith(AI_SAYS_GONE),
+            ai_takes_back=state == "unconfirmed" and self.why_unconfirmed.startswith(AI_TAKES_BACK), expired=state != self.state, events=self.happened,
         )
 
 
@@ -378,7 +385,7 @@ def build_lifetime(project_id: str, start: str | None = None, end: str | None = 
     summary = Summary(
         open=len(open_now), open_by_severity=by_severity(t.severity for t in open_now), unconfirmed=len(unconfirmed),
         unconfirmed_ai=sum(t.finding.issue.source == "llm" for t in unconfirmed),
-        found=sum(in_period(t.finding.first_seen) for t in app),
+        found=sum(in_period(t.finding.first_seen) for t in app if t.state != "duplicate"), duplicate=states.count("duplicate"),
         fixed=len({f.finding_id for f in fixes if not f.came_back}), reopened=sum(t.reopened_in_period for t in app),
         **{s: states.count(s) for s in DECIDED},
         open_elsewhere=sum(t.counted == "elsewhere" and t.is_open(today) for t in seen),

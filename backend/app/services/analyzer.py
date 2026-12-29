@@ -121,12 +121,13 @@ class CodeAnalyzer:
         cross_file_review: bool = False,  # compare related code and look again at findings, see topic_review
         topic_tokens: int = 30_000,
         second_look_max: int = 50,
-        old_findings_max: int = 100,
+        old_findings_max: int | None = None,
+        old_findings_max_cost: float | None = 2.0,
     ):
         self.cross_file_review = cross_file_review
         self.topic_tokens = topic_tokens
         self.second_look_max = second_look_max
-        self.old_findings_max = old_findings_max
+        self.old_findings_max, self.old_findings_max_cost = old_findings_max, old_findings_max_cost
         self.ai_scope = ai_scope
         self.project = project
         self.llm = llm_client
@@ -475,10 +476,13 @@ class CodeAnalyzer:
         """What needs more than one file. See `topic_review`. The files that were reviewed stay those of the review before."""
         if not self.cross_file_review or not any(fa.ai_status == "reviewed" for fa in file_analyses):
             return None, design
-        assert self.deep_llm is not None
-        reviewer = topic_review.Reviewer(
-            self.deep_llm, code, coverage.ai, concurrency=self.ai_concurrency, on_progress=on_progress, describe_error=describe_ai_error,
-            cancelled=lambda: bool(self.cancel_event and self.cancel_event.is_set()))
+        assert self.llm is not None and self.deep_llm is not None
+
+        def reviewer_with(llm: LLMClient) -> topic_review.Reviewer:
+            return topic_review.Reviewer(
+                llm, code, coverage.ai, concurrency=self.ai_concurrency, on_progress=on_progress, describe_error=describe_ai_error,
+                cancelled=lambda: bool(self.cancel_event and self.cancel_event.is_set()))
+        reviewer = reviewer_with(self.deep_llm)
         by_path = {Path(fa.file_path).as_posix(): fa for fa in file_analyses}
 
         def add(issues: Iterable[Issue]) -> None:
@@ -502,9 +506,10 @@ class CodeAnalyzer:
             reviewer, file_analyses, all_issues, structure, docs, self.topic_tokens, design, code_map)
         add(found)
         self._check_cancel()
+        # This reads single files, so it is work for the model that does that.
         add(topic_review.check_old_findings(
-            reviewer, old_findings, all_issues, {path: fa.sha256 for path, fa in by_path.items()}, self.old_findings_max,
-            everything=self.ai_scope == "all"))
+            reviewer_with(self.llm), old_findings, all_issues, {path: fa.sha256 for path, fa in by_path.items()}, self.old_findings_max,
+            self.old_findings_max_cost, everything=self.ai_scope == "all"))
         self._check_cancel()
         topic_review.second_look(reviewer, all_issues, self.second_look_max)
         self._check_cancel()

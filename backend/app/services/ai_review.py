@@ -250,6 +250,7 @@ class AIReviewOption(AIModel):
     input_tokens: int
     output_tokens: int
     cost_usd: float | None = None  # None when Clarix does not know the price
+    old_findings: int = 0  # of the AI from earlier scans, that can be checked again. Part of the requests and the cost
 
 
 class AIReviewEstimate(BaseModel):
@@ -293,6 +294,8 @@ class RescanEstimate(BaseModel):
     files: int | None = None
     requests: int | None = None
     cost_usd: float | None = None
+    old_findings: int = 0  # of the AI from earlier scans, to check again. Part of the numbers above
+    old_findings_cost_usd: float | None = None
 
 
 def _replies_kept(report: ProjectReport) -> bool:

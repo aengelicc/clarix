@@ -38,6 +38,7 @@ import { MarkList } from './FalsePositives';
 import FixPlan from './FixPlan';
 import History from './History';
 import LoadTests from './LoadTests';
+import ReportDownload from './ReportDownload';
 import CostConfirm from './CostConfirm';
 import RiskScore from './RiskScore';
 import IssueList from './IssueList';
@@ -66,6 +67,7 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
   const [rescanEstimate, setRescanEstimate] = useState(null); // shown while waiting for a yes
   const [rescanError, setRescanError] = useState(null);
   const [checkingRescan, setCheckingRescan] = useState(false);
+  const [choosingReport, setChoosingReport] = useState(false);
   const marks = useMarks(scanId);
   const projectId = scans.find((s) => s.id === scanId)?.project_id;
   const aiReviewed = report.coverage?.ai.files_reviewed > 0;
@@ -146,6 +148,12 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
               Rescan
             </button>
           )}
+          {scanId && (
+            <button onClick={() => setChoosingReport(!choosingReport)} aria-expanded={choosingReport} className="btn-secondary text-sm" title="PDF or Word, with a summary for management first">
+              <FileText size={16} />
+              Report
+            </button>
+          )}
           <button onClick={exportMarkdown} className="btn-secondary text-sm">
             <Download size={16} />
             Markdown
@@ -161,6 +169,9 @@ export default function Dashboard({ report, scanId, scans, config, error, onCont
         </div>
       </div>
 
+      {choosingReport && (
+        <ReportDownload scanId={scanId} filename={filename} checklists={checklists} framework={framework} onClose={() => setChoosingReport(false)} />
+      )}
       {rescanError && <p role="alert" className="card border-red-200 bg-red-50 text-sm text-red-700">{rescanError}</p>}
       {rescanEstimate && onRescan && (
         <CostConfirm estimate={rescanEstimate} onStart={onRescan} onClose={() => setRescanEstimate(null)} />

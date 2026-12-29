@@ -11,6 +11,7 @@ from app.services.audit_report import build_audit_report
 from app.services.compare import compare, load_report
 from app.services.fix_plan import build_plan, plan_markdown
 from app.services.frameworks import CURRENT, FRAMEWORKS, build_checklist, current_ref, get_framework, in_report
+from app.services.report_content import build_document
 from app.services.weaknesses import WEAKNESSES, classify
 from clarix_cli.cli import main
 from tests.test_performance import _scan, _write
@@ -137,6 +138,8 @@ def test_an_older_report_keeps_its_editions(tmp_path):
     assert in_report(old, "owasp").id == "owasp-2021"
     page = build_audit_report(old, framework="owasp")
     assert "OWASP Top 10 (2021)" in page and "A08:2021" in page and "2025" not in page
+    text = repr(build_document(old, framework="owasp").blocks)
+    assert "OWASP Top 10 (2021)" in text and "A08:2021" in text and "2025" not in text
     page = build_audit_report(old, framework="cis")
     assert "CIS Controls v8<" in page and "CIS v8 16.10" in page and "v8.1" not in page
     plan = build_plan(old, "owasp")

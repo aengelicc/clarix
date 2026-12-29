@@ -34,11 +34,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-docx = [
+# PDF and Word reports.
+reports = [
     "python-docx>=1.1",
+    "reportlab>=4.2",
+    "pillow>=10.1",
 ]
+docx = ["clarix[reports]"]  # the earlier name
 dev = [
-    "python-docx>=1.1",
+    "clarix[reports]",
+    "pypdf>=5.0",
     "pytest>=8.0.0",
     "mypy>=1.10.0",
 ]
@@ -52,6 +57,7 @@ include = ["app*", "clarix_cli*"]
 
 [tool.setuptools.package-data]
 "app.data" = ["rules.json", "frameworks/*.json"]
+"app.data.fonts" = ["*.ttf", "OFL.txt"]
 
 # ---- Lint / type-check configuration --------------------------------------
 

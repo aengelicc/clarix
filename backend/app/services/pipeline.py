@@ -132,6 +132,7 @@ def run_analysis(request: AnalyzeRequest, cancel_event: threading.Event | None =
             topic_tokens=settings.topic_review_tokens,
             second_look_max=settings.second_look_max_findings,
             old_findings_max=settings.old_findings_max,
+            old_findings_max_cost=settings.old_findings_max_cost_usd,
         )
         report = analyzer.analyze_repo(
             repo_path, discovery.files, repo_name, source_type,

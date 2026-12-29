@@ -121,9 +121,10 @@ Scans run in the background and are listed under the form, so you can close the 
 1. **Fix plan.** Findings with one cause become one task, worst first, for one framework or all of them. This is free. **Write steps with AI** asks for specific steps. It sends the grouped findings and the lines of code they point at, not whole files, and shows the size of the request first.
 2. **Fix.** Download the plan and work through it yourself or with a coding assistant.
 3. **Rescan.** The **Changes and audit** tab shows what is fixed, still open and new. A rescan repeats the settings of the scan. If they use AI, Clarix first shows the estimated cost, lets you set a spending limit, and offers a free rescan without AI.
-4. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes. Print it to get a PDF.
+4. **Report.** Press **Report** for a PDF or Word file. The first page is for people who decide: the bottom line, how sure the findings are, the most serious ones, and what the scan cannot tell. Then come charts, next steps, controls, the fix plan and the technical details. Critical and high findings are described in full. Choose **All findings** to describe every one, which can take a minute and more than a thousand pages for a large project.
+5. **Audit report.** One HTML file with the scope, tool versions, gaps, controls, findings, false-positive marks and fixes.
 
-A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat, also when it says that they are gone. The audit report is evidence of what a scan found. It does not certify compliance.
+A finding only counts as **fixed** when the later scan really looked for it again. If its file was left out, its rule was off or changed, or its scanner did not run, it is **not confirmed as fixed** and still counts as open. The same goes for AI findings that the AI does not repeat, also when it says that they are gone. The reports are evidence of what a scan found. They do not certify compliance.
 
 ### History and the lifetime report
 
@@ -133,7 +134,12 @@ Scans of the same product form a **project**. After each scan, Clarix matches th
 - **Decisions.** Press **Decide** to record a false positive, an accepted risk, that a finding does not apply, or a note, with your name and the reason. An accepted risk needs an owner and an end date, and counts as open again after that date. A decision holds until the code on that line changes. You can confirm a fix yourself only when the last scan could not check it.
 - **False positives** recorded here are also left out of later scans. The other decisions are not: a scan report shows what the scan found, and the history shows what became of it. A possible secret stays in scan reports too, because Clarix keeps no fingerprint of it.
 - **Lifetime report.** For all time, or between two dates or scan labels, as HTML, Word, CSV or JSON: open findings at each scan, each fix with its dates, commits and proof, median days to fix, findings that came back, decisions, and what each scan covered. It marks scans that checked less than others. The date of a fix is the date of the scan that showed it.
-- **AI findings.** The AI words things differently each time. So when a file has changed, Clarix asks the AI whether each open finding of its own is still there. One that is only worded differently stays the same finding. One that the AI says is gone is listed under **The AI says these are fixed**, with the reason, and still counts as open until you confirm it. The rest stay "not confirmed". Settle them by hand, or in one go with a CSV file.
+- **AI findings.** The AI words things differently each time. So when a scan does not report an open AI finding again, Clarix asks the AI about it, once for each version of the file and again when the AI reports something new there. Then one of these happens:
+  - **Still there:** it stays open.
+  - **The same problem as another open finding:** the two become one, with the earlier date. The other one is listed under **Merged into another finding** and no longer counted. A security, critical or high finding never goes into a lesser one. Press **Decide** on it if it is a problem of its own.
+  - **Gone:** it is listed under **The AI says these are fixed**, with the reason, and still counts as open until a person confirms it. If the code did not change, it is listed as one that **the AI no longer sees**, because nothing was fixed. You can confirm a whole list at once, with your name and reason.
+  - **Not asked or not clear:** it stays "not confirmed". When its file did not change and the AI reported nothing new there, nothing happens to it.
+- **What this check costs.** The model that reads the files does it, for at most about $2 in each scan (`OLD_FINDINGS_MAX_COST_USD`), inside the spending limit of the scan. The worst findings go first, and the rest wait for the next scan. The estimates before a rescan and before resuming include it.
 - **Deleting a scan** deletes its report. The history keeps what it found, without code. Deleting the project deletes all of it, but keeps the false-positive marks.
 
 The first start after an update copies the database to `clarix-before-v2-….db` in `DATA_DIR` and then upgrades it. The scans that are stored already become the start of the history. The copy holds your old reports, so delete it when you no longer need it.
@@ -199,7 +205,7 @@ All of this counts toward the spending limit. The progress line shows the number
 
 ### Two models for one scan
 
-Reading the files one by one is most of the text of an AI review, and a cheap model can do it. The deeper checks need more reasoning, but the number of requests for them is limited: comparing related code, judging the design, the second look at critical and high findings, the check of earlier findings, and the project summary. So a scan can use two models. Under **Analysis Settings**, pick **Claude Haiku 5.5, with Claude Sonnet 5.6 for the deeper checks**, or set `ANTHROPIC_MODEL` and `ANTHROPIC_DEEP_MODEL`. By default one model does everything.
+Reading the files one by one is most of the text of an AI review, and a cheap model can do it. The deeper checks need more reasoning, but the number of requests for them is limited: comparing related code, judging the design, the second look at critical and high findings, and the project summary. So a scan can use two models. Under **Analysis Settings**, pick **Claude Haiku 5.5, with Claude Sonnet 5.6 for the deeper checks**, or set `ANTHROPIC_MODEL` and `ANTHROPIC_DEEP_MODEL`. By default one model does everything.
 
 - **What this cannot do:** when the cheap model misses a mistake inside one file, the stronger one sees that code only if it is part of a comparison. The second look checks what was found, not what was missed. The rules and scanners find the same with any model.
 - **Cost:** both models count toward one spending limit, and the report shows what each of them used. On a small project most of the cost is the deeper checks, so two models save the most on a large one.
@@ -255,7 +261,7 @@ If the scan uses AI, Clarix first shows the estimated cost and lets you set a sp
 | `POST /api/scans/{id}/rescan` | Scan the same code again as a new scan. If the scan uses AI, send `confirm_cost: true`, and optionally `max_cost_usd`, or send `without_ai: true` |
 | `GET /api/scans/{id}/rescan` | Whether scanning again uses AI, and what it would cost |
 | `GET /api/scans/{id}/comparison` | Changes since the scan before, or since `?baseline={id}` |
-| `GET /api/scans/{id}/audit-report` | HTML report; takes `baseline` and `framework` |
+| `GET /api/scans/{id}/audit-report` | Report on the scan; `format` is `html`, `pdf` or `docx`, and `detail` is `serious` or `all` (PDF and Word). Also takes `baseline` and `framework` |
 | `GET, POST /api/scans/{id}/false-positives` | Marks for this code; send `file`, `rule_id`, `description` and `reason` to add one, with `line_hash` for one of several lines or `scope: "file"` for the whole file |
 | `GET /api/projects` | Projects, with their open findings |
 | `PATCH, DELETE /api/projects/{id}` | Rename (send `name`), or delete with all scans and history |
@@ -286,6 +292,7 @@ clarix plan before.json --framework hipaa -o plan.md    # add --ai for specific 
 clarix scan ./src --format json -o after.json --baseline before.json
 clarix compare before.json after.json                   # exit code 1 when something is new
 clarix audit after.json --baseline before.json --framework hipaa -o audit.html
+clarix audit after.json --format pdf -o report.pdf            # or docx; --detail all describes every finding
 
 # Keep a history: store each scan, then see what became of every finding
 clarix scan ./src --save --label v2.4
@@ -325,7 +332,7 @@ clarix scan ./src --framework owasp-2021
 
 A decisions file has the columns `file`, `line`, `rule`, `description`, `decision`, `reason`, `decided_by`, `date`, `owner` and `until`. A decision is `false_positive`, `accepted_risk`, `not_applicable`, `fixed`, `reopened` or `note`. Each row needs a rule or a description, and has to match exactly one finding. The others are listed and not used. The easiest start is `clarix report PROJECT --format csv`, which has the same columns: fill in the rows you decided about.
 
-Word files need one more package: `pip install -e '.[docx]'`. The Docker image has it.
+PDF and Word files need a few more packages: `pip install -e '.[reports]'`. The Docker image has them.
 
 ---
 
@@ -402,7 +409,8 @@ All backend config lives in `backend/.env`:
 | `CROSS_FILE_REVIEW_ENABLED` | `true`              | Compare related code, take a second look, and check earlier AI findings |
 | `TOPIC_REVIEW_TOKENS` | `30000`                   | Code for each topic, and for each question about the design |
 | `SECOND_LOOK_MAX_FINDINGS` | `50`                 | Most critical and high findings that get a second look |
-| `OLD_FINDINGS_MAX`   | `100`                      | Most earlier AI findings to ask about in one scan |
+| `OLD_FINDINGS_MAX_COST_USD` | `2.00`              | Most that checking earlier AI findings may cost in one scan, by estimate |
+| `OLD_FINDINGS_MAX`   | —                          | Most earlier AI findings to check in one scan. `0` turns the check off. When the price of the model is not known, this is 100 |
 | `PLAN_TASKS_PER_REQUEST` | `8`                    | Problems sent to the AI in one request for a fix plan |
 | `PLAN_MAX_REQUESTS`  | `5`                        | Most AI requests for one plan; problems beyond that keep the built-in advice |
 | `MAX_CONCURRENT_SCANS` | `2`                      | Scans that run at the same time; others wait |
