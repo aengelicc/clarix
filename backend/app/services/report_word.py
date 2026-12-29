@@ -179,7 +179,7 @@ class _Writer:
         for edge, size in (("top", padding[0]), ("left", padding[1]), ("bottom", padding[0]), ("right", padding[1])):
             margins.append(_element(edge, w=size, type="dxa"))
         properties = table._tbl.tblPr
-        # Without a width in the file, some programs make a table only as wide as its text.
+        # Word and LibreOffice go by this. Quick Look on a Mac ignores it and makes tables narrower.
         width = properties.find(qn("w:tblW"))
         width.set(qn("w:type"), "dxa")
         width.set(qn("w:w"), str(round(sum(widths) * 20)))

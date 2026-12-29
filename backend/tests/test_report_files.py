@@ -199,7 +199,7 @@ def test_links_from_the_first_page_lead_to_the_finding():
 
 
 def test_word_tables_have_a_width_and_fonts_that_every_computer_has():
-    # Quick Look on a Mac makes a table without a width too narrow, and shows a serif font for one that it does not have.
+    # Quick Look on a Mac shows a serif font in place of one that macOS does not have.
     file = write_report("docx", _everything())
     word = read_word(BytesIO(file))
     for table in word.element.body.iter(qn("w:tbl")):
