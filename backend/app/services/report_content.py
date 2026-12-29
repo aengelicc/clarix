@@ -408,10 +408,12 @@ class _Report:
         else:
             yield by_severity
         if self.comparison:
-            since = [("Fixed", self.comparison.fixed, "#2b62ad"), ("New", self.comparison.new, "#cf3f2a"),
-                     ("Still open", self.comparison.remaining, "#9aa7b8"), ("Not confirmed as fixed", self.comparison.unconfirmed, "#ee9558")]
+            # Counted from the open findings, because the comparison can list one that is now part of another as remaining.
+            still_open = len(self.open) - len(self._pick(self.comparison.new))
+            since = [("Fixed", len(self._pick(self.comparison.fixed)), "#2b62ad"), ("New", len(self._pick(self.comparison.new)), "#cf3f2a"),
+                     ("Still open", still_open, "#9aa7b8"), ("Not confirmed as fixed", len(self.unconfirmed), "#ee9558")]
             yield Picture(f"Since the scan of {_when(self.comparison.earlier.generated_at)}",
-                          bars([Part(name, len(self._pick(items)), color) for name, items, color in since], PAGE_WIDTH, 120))
+                          bars([Part(*x) for x in since], PAGE_WIDTH, 120))
         yield Picture("Controls of each framework, by what the scan shows", self._controls_chart())
         yield Para("\"No findings\" means that every mapped check ran and reported nothing. It does not mean that a control is met.", "note")
         yield from _assessment(self.report)

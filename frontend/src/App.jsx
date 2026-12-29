@@ -52,7 +52,7 @@ function App() {
     api_key: scan.llm_provider === config.llm_provider ? config.api_key || null : null,
     github_pat: config.github_pat || null,
   });
-  const resumeScan = (scan) => resume(scan.id, keysFor(scan));
+  const resumeScan = (scan, options) => resume(scan.id, { ...keysFor(scan), ...options });
   const openScan = report && scans.find((s) => s.id === report.scanId);
   const [showRules, setShowRules] = useState(false);
   const [historyOf, setHistoryOf] = useState(null); // a project id

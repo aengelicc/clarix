@@ -280,7 +280,7 @@ def _across_files(report: ProjectReport, files: list[FileAnalysis]) -> tuple[boo
 
 
 class RescanEstimate(BaseModel):
-    """What scanning the same code again with the same settings can cost."""
+    """What scanning the same code again with the same settings, or resuming a scan, can cost."""
     uses_ai: bool
     provider: str = ""
     model: str = ""
@@ -288,15 +288,20 @@ class RescanEstimate(BaseModel):
     max_cost_usd: float | None = None  # the limit of the earlier scan
     price_known: bool = False
     saved_replies: bool = False  # code that has not changed is not paid for again
-    # If nothing is reused. None when there is no report to count from.
+    only_left: bool = False  # the numbers are for what the scan has not done yet, and not for everything
+    # None when there is no report to count from.
     files: int | None = None
     requests: int | None = None
     cost_usd: float | None = None
 
 
 def _replies_kept(report: ProjectReport) -> bool:
-    return settings.llm_cache_enabled and (
-        datetime.now(UTC) - timedelta(seconds=settings.llm_cache_ttl_seconds) < _date(report.generated_at))
+    return _still_saved(report.generated_at)
+
+
+def _still_saved(since: str) -> bool:
+    """Whether AI replies from that time can still be reused."""
+    return settings.llm_cache_enabled and datetime.now(UTC) - timedelta(seconds=settings.llm_cache_ttl_seconds) < _date(since)
 
 
 def estimate_rescan(report: ProjectReport | None, request: AnalyzeRequest, provider: str, model: str,
@@ -331,6 +336,20 @@ def estimate_rescan(report: ProjectReport | None, request: AnalyzeRequest, provi
     return found
 
 
+def estimate_resume(report: ProjectReport | None, earlier: ProjectReport | None, stopped_at: str, request: AnalyzeRequest,
+                    provider: str, model: str, deep_model: str | None = None) -> RescanEstimate:
+    """For a scan with AI. A scan that never finished has no report, so the scan before it has to do, as if nothing was reused."""
+    found = estimate_rescan(report or earlier, request, provider, model, deep_model)
+    if report is None:
+        found.saved_replies = _still_saved(stopped_at)
+    elif found.saved_replies and request.analysis_mode != "bundle":
+        option = estimate(report, provider, model, deep_model, everything=request.ai_scope == "all",
+                          max_kb=request.max_file_size_kb, max_files=request.max_files or settings.max_files).options[0]
+        found.only_left = True
+        found.files, found.requests, found.cost_usd = option.files, option.requests, option.cost_usd
+    return found
+
+
 def estimate(report: ProjectReport, provider: str, default_model: str, default_deep: str | None = None, *, everything: bool = False,
              max_kb: int | None = None, max_files: int | None = None) -> AIReviewEstimate:
     """The first option is the setup that is given, and each cost is for all the models of an option.
@@ -362,7 +381,7 @@ def estimate(report: ProjectReport, provider: str, default_model: str, default_d
         deep = choice.deep_model or choice.model
         same_files = reusable and ran == choice.model
         current = same_files and ran_deep == deep  # other findings in the files lead to other questions about them
-        rest = [fa for fa in readable if not (same_files and fa.ai_status == "reviewed")][:max_files]
+        rest = [fa for fa in readable[:max_files] if not (same_files and fa.ai_status == "reviewed")]
         requests = sum(-(-fa.token_count // settings.max_file_tokens) for fa in rest)
         across = [*topics, *looks] if current else [*topics, *looks] or [settings.topic_review_tokens] * _TOPICS
         parts = [(choice.model, *part(choice.model, sum(fa.token_count for fa in rest) * _LINE_NUMBERS_AND_CODE + requests * each, requests)),

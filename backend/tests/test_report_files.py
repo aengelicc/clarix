@@ -178,6 +178,8 @@ def test_findings_not_confirmed_as_fixed_count_as_open():
     assert numbers == sorted(set(numbers))
     new_ones = [b.place for b in document.blocks if isinstance(b, rc.Finding) and "New" in b.tags]
     assert new_ones == ["app/new.py:3"]
+    since = next(b for b in document.blocks if isinstance(b, rc.Picture) and b.title.startswith("Since the scan"))
+    assert since.chart.description == "Fixed: 0, New: 1, Still open: 1, Not confirmed as fixed: 1"
 
 
 def test_charts_stay_inside_their_width():

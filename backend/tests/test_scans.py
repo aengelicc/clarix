@@ -103,7 +103,7 @@ def _wait(client, scan_id, status="completed"):
 
 
 def _resume(client, scan_id, **keys):
-    return client.post(f"/api/scans/{scan_id}/resume", json=keys or {"api_key": KEY})
+    return client.post(f"/api/scans/{scan_id}/resume", json={"confirm_cost": True, **(keys or {"api_key": KEY})})
 
 
 def test_scan_runs_in_the_background_and_is_listed(client, repo):
