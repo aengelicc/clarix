@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CheckCircle, HelpCircle, XCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { checklistsOf } from '../lib/frameworks';
 
 const SEV_COLORS = {
   critical: 'text-red-600',
@@ -30,14 +31,9 @@ function summarize(checklist) {
   return { label: 'Incomplete', card: 'border-amber-200 bg-amber-50', text: 'text-amber-700' };
 }
 
-export const FRAMEWORKS = [
-  { key: 'hipaa', label: 'HIPAA', color: 'teal', disclaimer: 'This assessment identifies technical indicators of potential HIPAA Security Rule gaps. It is not a substitute for a formal risk analysis by a qualified professional.' },
-  { key: 'pci', label: 'PCI-DSS v4.0', color: 'blue', disclaimer: 'This assessment identifies technical indicators of PCI-DSS compliance gaps. A formal QSA assessment is required for official PCI-DSS certification.' },
-  { key: 'gdpr', label: 'GDPR', color: 'purple', disclaimer: 'This assessment flags common GDPR technical implementation issues. Consult a DPO or legal counsel for full GDPR compliance review.' },
-  { key: 'soc2', label: 'SOC 2', color: 'indigo', disclaimer: 'This assessment identifies technical gaps against SOC 2 Trust Service Criteria. A formal SOC 2 audit requires a licensed CPA firm.' },
-  { key: 'owasp', label: 'OWASP Top 10', color: 'rose', disclaimer: 'This assessment flags the code-scannable subset of OWASP Top 10 (2021) risks. It is not a substitute for a full security review or penetration test.' },
-  { key: 'cis', label: 'CIS v8', color: 'amber', disclaimer: 'This assessment flags the code-scannable subset of CIS Critical Security Controls v8 with Implementation Group (IG) tags. It is not a substitute for the full IG assessment process.' },
-];
+const COLORS = {
+  hipaa: 'teal', pci: 'blue', gdpr: 'purple', soc2: 'indigo', owasp: 'rose', cis: 'amber', 'owasp-llm': 'cyan', 'owasp-agentic': 'cyan',
+};
 
 const COLOR_MAP = {
   teal:   { tab: 'border-teal-500 text-teal-700',   inactive: 'text-slate-500 hover:text-teal-600',   badge: 'bg-teal-100 text-teal-700',   disc: 'bg-teal-50 border-teal-200 text-teal-700' },
@@ -46,18 +42,11 @@ const COLOR_MAP = {
   indigo: { tab: 'border-indigo-500 text-indigo-700', inactive: 'text-slate-500 hover:text-indigo-600', badge: 'bg-indigo-100 text-indigo-700', disc: 'bg-indigo-50 border-indigo-200 text-indigo-700' },
   rose:   { tab: 'border-rose-500 text-rose-700',   inactive: 'text-slate-500 hover:text-rose-600',   badge: 'bg-rose-100 text-rose-700',   disc: 'bg-rose-50 border-rose-200 text-rose-700' },
   amber:  { tab: 'border-amber-500 text-amber-700', inactive: 'text-slate-500 hover:text-amber-600',  badge: 'bg-amber-100 text-amber-700',  disc: 'bg-amber-50 border-amber-200 text-amber-700' },
+  cyan:   { tab: 'border-cyan-500 text-cyan-700',   inactive: 'text-slate-500 hover:text-cyan-600',   badge: 'bg-cyan-100 text-cyan-700',   disc: 'bg-cyan-50 border-cyan-200 text-cyan-700' },
 };
+const colorsOf = (list) => COLOR_MAP[COLORS[list.family] || 'blue'];
 
 function ChecklistPanel({ checklist, framework }) {
-  if (!checklist?.length) {
-    return (
-      <div className="card text-center py-10">
-        <ShieldCheck size={40} className="text-slate-300 mx-auto mb-3" />
-        <p className="text-slate-500">No {framework} checklist data available for this scan.</p>
-      </div>
-    );
-  }
-
   const failing = checklist.filter(i => i.status === 'fail');
   const summary = summarize(checklist);
   const totalFindings = checklist.reduce((sum, i) => sum + i.findings_count, 0);
@@ -125,6 +114,7 @@ function ChecklistPanel({ checklist, framework }) {
                   </div>
                   <p className="text-sm font-medium text-slate-900">{item.title}</p>
                   <p className="text-xs text-slate-600 mt-0.5">{item.description}</p>
+                  {item.reason && <p className="text-xs text-slate-600 mt-1"><strong>Not checked:</strong> {item.reason}</p>}
                 </div>
               </div>
             </div>
@@ -135,23 +125,22 @@ function ChecklistPanel({ checklist, framework }) {
   );
 }
 
-export default function ComplianceOverview({ report, framework = 'hipaa' }) {
-  const [activeFramework, setActiveFramework] = useState(framework);
+export default function ComplianceOverview({ report, framework }) {
+  const lists = checklistsOf(report);
+  const [active, setActive] = useState(framework);
 
-  const checklistMap = {
-    hipaa: report?.hipaa_checklist,
-    pci: report?.pci_checklist,
-    gdpr: report?.gdpr_checklist,
-    soc2: report?.soc2_checklist,
-    owasp: report?.owasp_checklist,
-    cis: report?.cis_checklist,
-  };
+  if (!lists.length) {
+    return (
+      <div className="card text-center py-10">
+        <ShieldCheck size={40} className="text-slate-300 mx-auto mb-3" />
+        <p className="text-slate-500">This scan has no compliance results.</p>
+      </div>
+    );
+  }
 
-  const summaryBadge = (key) => {
-    const list = checklistMap[key] || [];
-    const failing = list.filter(i => i.status === 'fail').length;
-    if (!list.length) return null;
-    if (!failing && list.some(i => i.status !== 'no_findings')) {
+  const summaryBadge = (list) => {
+    const failing = list.items.filter(i => i.status === 'fail').length;
+    if (!failing && list.items.some(i => i.status !== 'no_findings')) {
       return <span className="ml-1.5 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full font-semibold">?</span>;
     }
     return failing > 0
@@ -159,38 +148,38 @@ export default function ComplianceOverview({ report, framework = 'hipaa' }) {
       : <span className="ml-1.5 text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full">✓</span>;
   };
 
-  const fw = FRAMEWORKS.find(f => f.key === activeFramework);
-  const c = COLOR_MAP[fw.color];
+  const shown = lists.find((l) => l.key === active) || lists[0];
 
   return (
     <div className="space-y-6">
       {/* Framework selector */}
       <div className="border-b border-slate-200">
         <div className="flex gap-6 overflow-x-auto">
-          {FRAMEWORKS.map((f) => (
+          {lists.map((l) => (
             <button
-              key={f.key}
-              onClick={() => setActiveFramework(f.key)}
+              key={l.key}
+              onClick={() => setActive(l.key)}
               className={`flex items-center pb-3 text-sm font-medium whitespace-nowrap transition-colors border-b-2 ${
-                activeFramework === f.key
-                  ? `${c.tab} border-b-2`
-                  : `border-transparent ${COLOR_MAP[f.color].inactive}`
+                l === shown ? colorsOf(l).tab : `border-transparent ${colorsOf(l).inactive}`
               }`}
             >
-              {f.label}
-              {summaryBadge(f.key)}
+              {l.label}
+              {summaryBadge(l)}
             </button>
           ))}
         </div>
       </div>
 
-      <ChecklistPanel
-        checklist={checklistMap[activeFramework]}
-        framework={fw.label}
-      />
+      <ChecklistPanel checklist={shown.items} framework={shown.name} />
 
-      <div className={`card border text-xs leading-relaxed ${c.disc}`}>
-        <strong>Disclaimer:</strong> {fw.disclaimer}
+      <div className={`card border text-xs leading-relaxed space-y-1 ${colorsOf(shown).disc}`}>
+        <p>
+          <strong>What this can show:</strong> A scan can find problems, but it cannot prove that a control is met. {shown.disclaimer}
+        </p>
+        {['owasp-llm', 'owasp-agentic'].includes(shown.family) && report.ai_libraries?.length > 0 && (
+          <p><strong>Shown because this application uses AI:</strong> {report.ai_libraries.join(', ')}.</p>
+        )}
+        {shown.upcoming && <p><strong>Coming:</strong> {shown.upcoming}</p>}
       </div>
     </div>
   );

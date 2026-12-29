@@ -36,7 +36,7 @@ function Section({ section, items }) {
   );
 }
 
-export default function Changes({ scanId, scans, framework: initial }) {
+export default function Changes({ scanId, scans, checklists, framework: initial }) {
   const scan = scans.find((s) => s.id === scanId);
   const at = scans.indexOf(scan);
   // The list is newest first.
@@ -84,7 +84,7 @@ export default function Changes({ scanId, scans, framework: initial }) {
               </select>
             </label>
           )}
-          <FrameworkSelect value={framework} onChange={setFramework} />
+          <FrameworkSelect checklists={checklists} value={framework} onChange={setFramework} />
           <button type="button" onClick={downloadAudit} className="btn-secondary text-sm">
             <FileCheck size={16} /> Audit report
           </button>

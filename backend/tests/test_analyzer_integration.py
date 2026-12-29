@@ -1,20 +1,6 @@
-"""Verify the ProjectReport model exposes the new owasp_checklist and cis_checklist fields,
-and that the analyzer populates them from a real scan.
-"""
+"""The analyzer fills in the checklists from a real scan."""
 import tempfile
 from pathlib import Path
-
-
-def test_project_report_has_owasp_and_cis_checklist_fields():
-    from app.core.models import ProjectReport
-    report = ProjectReport(
-        repo_name="x",
-        source_type="local",
-    )
-    assert hasattr(report, "owasp_checklist")
-    assert hasattr(report, "cis_checklist")
-    assert report.owasp_checklist == []
-    assert report.cis_checklist == []
 
 
 def test_analyzer_populates_owasp_and_cis_checklists():
@@ -37,9 +23,8 @@ def test_analyzer_populates_owasp_and_cis_checklists():
             mode="static",
         )
 
-        # OWASP checklist should be populated and at least one section should be failing.
-        assert any(c.status == "fail" for c in report.owasp_checklist), "Expected at least one OWASP failing section"
-        # CIS checklist should be populated and at least one section should be failing.
-        assert any(c.status == "fail" for c in report.cis_checklist), "Expected at least one CIS failing section"
+        for framework in ("owasp-2025", "cis-8.1"):
+            [checklist] = [c for c in report.checklists if c.framework == framework]
+            assert any(i.status == "fail" for i in checklist.items), framework
         # The actual file analysis should have at least one issue.
         assert any(len(fa.issues) > 0 for fa in report.file_analyses)

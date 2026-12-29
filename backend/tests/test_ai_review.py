@@ -399,7 +399,7 @@ def test_only_the_application_counts_toward_score_controls_and_plan(tmp_path):
     (tmp_path / "tests" / "test_a.py").write_text(KEY)
     report = _scan(tmp_path)
     assert report.overall_risk_score == 0
-    assert not any(c.status == "fail" for c in report.owasp_checklist)
+    assert not any(i.status == "fail" for c in report.checklists for i in c.items)
     assert [i.area for i in all_issues(report)] == ["tests"]
     assert "1 are in tests and documentation" in report.overall_assessment
     plan = build_plan(report)

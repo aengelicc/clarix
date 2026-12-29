@@ -51,7 +51,7 @@ where = ["."]
 include = ["app*", "clarix_cli*"]
 
 [tool.setuptools.package-data]
-"app.data" = ["rules.json", "controls.json"]
+"app.data" = ["rules.json", "frameworks/*.json"]
 
 # ---- Lint / type-check configuration --------------------------------------
 

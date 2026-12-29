@@ -1,0 +1,109 @@
+{
+ "id": "owasp-agentic-2026",
+ "family": "owasp-agentic",
+ "edition": "2026",
+ "current": true,
+ "ai_only": true,
+ "name": "OWASP Top 10 for Agentic Applications 2026",
+ "label": "OWASP Agentic",
+ "about": "Risks of AI agents that use tools",
+ "refs": "ASI\\d\\d:2026",
+ "source": "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/",
+ "checked": "2026-12-29",
+ "upcoming": "",
+ "disclaimer": "It shows what can be read from the code. It does not attack the running application or test the model's answers.",
+ "controls": [
+  {
+   "section": "ASI01:2026",
+   "title": "Agent Goal Hijack",
+   "description": "Outside text changes what the agent is trying to do.",
+   "match": "ASI01:2026"
+  },
+  {
+   "section": "ASI02:2026",
+   "title": "Tool Misuse and Exploitation",
+   "description": "An agent uses its tools in a harmful way.",
+   "match": "ASI02:2026"
+  },
+  {
+   "section": "ASI03:2026",
+   "title": "Identity and Privilege Abuse",
+   "description": "An agent has or passes on more rights than it should.",
+   "match": "ASI03:2026",
+   "not_checked": "Which rights an agent has is decided where it runs, not only in its code."
+  },
+  {
+   "section": "ASI04:2026",
+   "title": "Agentic Supply Chain Vulnerabilities",
+   "description": "Tools, models or agents from others that are not pinned or checked.",
+   "match": "ASI04:2026"
+  },
+  {
+   "section": "ASI05:2026",
+   "title": "Unexpected Code Execution",
+   "description": "What an agent writes is run as code.",
+   "match": "ASI05:2026"
+  },
+  {
+   "section": "ASI06:2026",
+   "title": "Memory and Context Poisoning",
+   "description": "Stored memory or context was tampered with.",
+   "match": "ASI06:2026",
+   "not_checked": "Clarix has no check for stored agent memory yet."
+  },
+  {
+   "section": "ASI07:2026",
+   "title": "Insecure Inter-Agent Communication",
+   "description": "Messages between agents that are not protected or checked.",
+   "match": "ASI07:2026",
+   "not_checked": "Clarix has no check for messages between agents yet."
+  },
+  {
+   "section": "ASI08:2026",
+   "title": "Cascading Failures",
+   "description": "One failure spreads through connected agents.",
+   "match": "ASI08:2026",
+   "not_checked": "How failures spread shows only in the running system."
+  },
+  {
+   "section": "ASI09:2026",
+   "title": "Human-Agent Trust Exploitation",
+   "description": "People approve or rely on what an agent says without a real check.",
+   "match": "ASI09:2026"
+  },
+  {
+   "section": "ASI10:2026",
+   "title": "Rogue Agents",
+   "description": "Agents that act outside their purpose or control.",
+   "match": "ASI10:2026",
+   "not_checked": "This shows only by watching the running agents."
+  }
+ ],
+ "findings": {
+  "model-output-code": [
+   "ASI05:2026 — Unexpected Code Execution"
+  ],
+  "model-output-shell": [
+   "ASI05:2026 — Unexpected Code Execution"
+  ],
+  "text-in-system-prompt": [
+   "ASI01:2026 — Agent Goal Hijack"
+  ],
+  "tool-without-approval": [
+   "ASI02:2026 — Tool Misuse and Exploitation"
+  ],
+  "model-decides": [
+   "ASI09:2026 — Human-Agent Trust Exploitation"
+  ],
+  "unpinned-model": [
+   "ASI04:2026 — Agentic Supply Chain Vulnerabilities"
+  ],
+  "model-code-trusted": [
+   "ASI04:2026 — Agentic Supply Chain Vulnerabilities",
+   "ASI05:2026 — Unexpected Code Execution"
+  ],
+  "vulnerable-dependency": [
+   "ASI04:2026 — Agentic Supply Chain Vulnerabilities"
+  ]
+ }
+}

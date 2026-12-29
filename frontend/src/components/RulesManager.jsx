@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react';
 import { Plus, Pencil, Trash2, X, Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { useRules } from '../hooks/useRules';
 
-const SCANNERS = ['security', 'hipaa', 'pci', 'gdpr', 'soc2'];
-const SCANNER_LABELS = { security: 'Security', hipaa: 'HIPAA', pci: 'PCI-DSS', gdpr: 'GDPR', soc2: 'SOC 2' };
+const SCANNERS = ['security', 'hipaa', 'pci', 'gdpr', 'soc2', 'owasp', 'cis'];
+const SCANNER_LABELS = { security: 'Security', hipaa: 'HIPAA', pci: 'PCI-DSS', gdpr: 'GDPR', soc2: 'SOC 2', owasp: 'OWASP Top 10', cis: 'CIS Controls' };
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 const SEV_COLORS = {
   critical: 'bg-red-100 text-red-700',

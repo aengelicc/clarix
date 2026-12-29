@@ -233,6 +233,10 @@ def _settings_notes(earlier: ProjectReport, later: ProjectReport) -> list[str]:
     if earlier.metadata.get("severity_policy") != later.metadata.get("severity_policy"):
         notes.append("Clarix decides the severity of a finding in another way since the earlier scan, so it can differ "
                      "without a change in the code.")
+    a, b = (r.metadata.get("framework_editions") or {} for r in (earlier, later))
+    for family in a.keys() & b.keys():
+        if a[family] != b[family]:
+            notes.append(f"The earlier scan used {a[family]}, and the later one {b[family]}, so findings can belong to other controls.")
     a, b = ({s.id: s for s in r.coverage.scanners} if r.coverage else {} for r in (earlier, later))
     for id_ in a.keys() & b.keys():
         if a[id_].version and b[id_].version and a[id_].version != b[id_].version:

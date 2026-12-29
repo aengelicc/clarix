@@ -24,7 +24,7 @@ A "framework block" looks like:
 The trailing `---` is intentional: it gives the LLM a clean separator from
 whatever output schema follows.
 """
-
+from app.services.frameworks import get_framework
 
 # ---------------------------------------------------------------------------
 # Per-framework instructions
@@ -89,8 +89,8 @@ is borderline, prefer to flag it with severity "low" rather than omit.
 
 PCI_INSTRUCTIONS = """\
 You are reviewing code that handles cardholder data (CHD) or sensitive
-authentication data (SAD) under PCI DSS v4.0. Anchor every finding to the
-specific PCI DSS v4.0 Requirement it would fail. Use category "security".
+authentication data (SAD) under PCI DSS v4.0.1. Anchor every finding to the
+specific PCI DSS v4.0.1 Requirement it would fail. Use category "security".
 
 Focus areas (Req 1–12):
 - Req 1/2 (Network segmentation and secure configurations): services
@@ -101,7 +101,8 @@ Focus areas (Req 1–12):
 - Req 3 (Protect stored account data): PAN stored without truncation,
   SAD stored post-authorization, unprotected SAD in logs/metrics, PAN
   in URL params or query strings, unencrypted backups containing CHD;
-  PAN displayed without masking (Req 3.5.1).
+  PAN displayed without masking (Req 3.4.1), or stored readable
+  anywhere, logs included (Req 3.5.1).
 - Req 4 (Protect with strong cryptography during transmission): HTTP
   card flows, weak TLS (TLS <1.2, self-signed, missing cert verify),
   CHD in JSON bodies without transport encryption.
@@ -112,14 +113,15 @@ Focus areas (Req 1–12):
 - Req 6 (Develop and maintain secure systems and software): injection
   vulnerabilities, missing input validation, unsafe deserialization on
   card flows, dependency CVEs, no SAST in build.
-  - Req 6.4.3 (v4.0): payment page scripts (any JS loaded on a page
+  - Req 6.4.3: payment page scripts (any JS loaded on a page
     that handles card input) must be inventoried, integrity-checked
     (e.g., subresource integrity hashes), and authorized — flag any
     inline third-party JS, dynamic script loading, or missing
     inventory.
-  - Req 6.3.3 (v4.0 Targeted Risk Analyses): any bespoke or custom
-    control must be backed by a TRA; flag absence as a "medium"
-    deployment gap.
+  - Req 6.3.3: security patches for known vulnerabilities, critical
+    ones within a month of release.
+  - Req 6.5.5 / 6.5.6: live PANs in test environments, or test data and
+    test accounts left in production.
 - Req 7 (Restrict access by business need to know): over-broad RBAC
   roles, default-deny failures (i.e., 200 when should be 403), missing
   per-merchant scoping.
@@ -130,7 +132,7 @@ Focus areas (Req 1–12):
   admin-only to all CDE access (Req 8.4.2).
 - Req 10 (Log and monitor all access): cardholder data access not
   logged, no audit trail for refund/void events, missing alerting;
-  audit logs missing required data elements (Req 10.2.1.2) — user
+  audit logs missing required data elements (Req 10.2.2) — user
   identification, type of event, time, success/failure, origination,
   and affected resource.
 - Req 11 (Test security of systems and processes regularly): no
@@ -141,7 +143,7 @@ Focus areas (Req 1–12):
   missing incident response plan (Req 12.10.1) — flag absence of a
   documented runbook as "medium".
 
-Cite the specific Requirement number (e.g., "PCI DSS v4.0 Req 3.4") in
+Cite the specific Requirement number (e.g., "PCI DSS v4.0.1 Req 3.5.1") in
 the issue description. Flag missing tokenization or truncation as
 "critical" — those are the most common finding categories.
 """
@@ -255,7 +257,110 @@ categories" (Art. 9) — flag the latter as critical.
 
 
 OWASP_INSTRUCTIONS = """\
-You are reviewing code for the OWASP Top 10 (2021) risks. Anchor every
+You are reviewing code for the OWASP Top 10:2025 risks. Anchor every
+finding to the specific category (A01:2025 to A10:2025). The numbers differ
+from the 2021 edition, so use only the ones below. Use category "security".
+
+Focus areas (OWASP Top 10:2025):
+- A01 Broken Access Control: IDOR/BOLA, missing tenant scoping, role
+  checks only in UI not API, force-browsing, CSRF, path traversal, and
+  server-side request forgery (user-controlled URLs in outbound requests,
+  reachable internal metadata endpoints).
+- A02 Security Misconfiguration: debug mode in prod, open CORS, missing
+  security headers, public storage, unnecessary features, XML external
+  entities.
+- A03 Software Supply Chain Failures: known-vulnerable, end-of-life or
+  unpinned dependencies, install scripts and build steps that fetch code
+  without a check, CI/CD that anyone can change.
+- A04 Cryptographic Failures: weak hashing (MD5/SHA1 for passwords), ECB
+  mode, predictable IVs, no TLS, deprecated ciphers, predictable random
+  values for tokens, unverified signatures.
+- A05 Injection: SQL/NoSQL/LDAP/OS command injection, XSS (reflected,
+  stored, DOM), template injection, header injection.
+- A06 Insecure Design: business-logic flaws (workflow bypass), missing
+  rate limiting, missing fraud/abuse controls, unrestricted file upload.
+- A07 Authentication Failures: hardcoded or default credentials, weak
+  password policies, no MFA, credential stuffing exposure, session
+  fixation, TLS certificate checks turned off.
+- A08 Software or Data Integrity Failures: insecure deserialization
+  (pickle, yaml.load, marshal), unsigned updates, untrusted plugin
+  loading.
+- A09 Security Logging and Alerting Failures: no audit log for auth
+  events, secrets in logs, log injection, no alert on suspicious activity.
+- A10 Mishandling of Exceptional Conditions: errors that are swallowed,
+  checks that fail open, error messages that reveal details, half-finished
+  transactions that are not rolled back.
+
+Cite the category with its year (e.g., "A05:2025") in the issue description.
+"""
+
+
+OWASP_LLM_INSTRUCTIONS = """\
+You are reviewing an application that uses a large language model, for the
+OWASP Top 10 for LLM Applications 2026. Anchor every finding to the specific
+risk (LLM01:2026 to LLM10:2026). The numbers differ from the 2025 edition, so
+use only the ones below. Use category "security". Treat every model reply as
+untrusted input, because whoever writes text that the model reads can steer it.
+
+Focus areas (OWASP Top 10 for LLM Applications 2026):
+- LLM01 Prompt Injection: text from users, documents, web pages or tool
+  results placed in the system prompt, or not marked as data.
+- LLM02 Sensitive Information Disclosure: personal data or secrets sent to
+  the model, returned to the wrong user, or logged with prompts.
+- LLM03 Excessive Agency: tools that can write, delete, pay, send or run
+  something without approval; tools with more rights than the user has.
+- LLM04 Supply Chain: models, datasets, adapters or prompts from others
+  without a fixed version or a check.
+- LLM05 Data and Model Poisoning: training or fine-tuning on data that
+  outsiders can change, models loaded in a way that runs their code.
+- LLM06 Unbounded Consumption: no limit on input length, output length,
+  loop steps, requests per user or cost.
+- LLM07 Misinformation: answers used for decisions or shown as fact without
+  a source, a check or a warning.
+- LLM08 Hidden Context Exposure: credentials, or rules that security
+  depends on, in the system prompt or in tool descriptions.
+- LLM09 Vector and Embedding Weaknesses: retrieval that ignores who may
+  read a document, tenants that share an index, unchecked documents.
+- LLM10 Improper Output Handling: replies that reach a shell, eval, SQL,
+  HTML, a file path or a URL without a check for that use.
+
+Cite the risk with its year (e.g., "LLM10:2026") in the issue description.
+"""
+
+
+OWASP_AGENTIC_INSTRUCTIONS = """\
+You are reviewing an application with AI agents, which plan and act with
+tools, for the OWASP Top 10 for Agentic Applications 2026. Anchor every
+finding to the specific risk (ASI01:2026 to ASI10:2026). Use category
+"security".
+
+Focus areas (OWASP Top 10 for Agentic Applications 2026):
+- ASI01 Agent Goal Hijack: documents, web pages, mails or tool results that
+  can change what the agent is trying to do.
+- ASI02 Tool Misuse and Exploitation: tools with wide arguments, such as any
+  path, URL or query, and no check on how they are combined.
+- ASI03 Identity and Privilege Abuse: an agent that acts with its own broad
+  rights instead of the user's, shared or long-lived credentials.
+- ASI04 Agentic Supply Chain Vulnerabilities: tools, MCP servers, plugins or
+  agents from others without a fixed version or a check.
+- ASI05 Unexpected Code Execution: generated code or commands that run
+  outside a sandbox.
+- ASI06 Memory and Context Poisoning: outside text saved to memory that
+  later runs trust, memory shared between users.
+- ASI07 Insecure Inter-Agent Communication: messages between agents without
+  authentication or validation.
+- ASI08 Cascading Failures: no limit on steps, retries or fan-out, one bad
+  result that spreads through other agents.
+- ASI09 Human-Agent Trust Exploitation: approvals that show the agent's own
+  summary instead of the real action, important changes without a person.
+- ASI10 Rogue Agents: no way to stop an agent, no record of what it did.
+
+Cite the risk with its year (e.g., "ASI02:2026") in the issue description.
+"""
+
+
+OWASP_2021_INSTRUCTIONS = """\
+You are reviewing code for the OWASP Top 10:2021 risks. Anchor every
 finding to the specific category (A01–A10). Use category "security".
 
 Focus areas (OWASP Top 10 2021):
@@ -291,11 +396,11 @@ account for the majority of real findings — be thorough on those.
 
 
 CIS_INSTRUCTIONS = """\
-You are reviewing code for CIS Controls v8 alignment. Anchor every
+You are reviewing code for CIS Controls v8.1 alignment. Anchor every
 finding to the specific Control / Safeguard number. Use category
 "security" unless the issue is a deployment-readiness gap.
 
-Focus areas (CIS Controls v8, Implementation Group 1 baseline unless
+Focus areas (CIS Controls v8.1, Implementation Group 1 baseline unless
 the project clearly warrants IG2/IG3):
 - Control 1 (Inventory and Control of Enterprise Assets): unknown
   external services, hardcoded third-party hosts, missing asset
@@ -338,7 +443,7 @@ the project clearly warrants IG2/IG3):
 - Control 18 (Penetration Testing): N/A to code; flag absence as a
   deployment gap.
 
-Cite the specific Control.Safeguard number (e.g., "CIS v8 3.11") in
+Cite the specific Control.Safeguard number (e.g., "CIS v8.1 3.11") in
 the issue description. Skip Controls 9/14/18 unless context clearly
 warrants flagging them.
 """
@@ -356,6 +461,9 @@ FRAMEWORK_INSTRUCTIONS: dict[str, str] = {
     "gdpr": GDPR_INSTRUCTIONS,
     "owasp": OWASP_INSTRUCTIONS,
     "cis": CIS_INSTRUCTIONS,
+    "owasp-llm": OWASP_LLM_INSTRUCTIONS,
+    "owasp-agentic": OWASP_AGENTIC_INSTRUCTIONS,
+    "owasp-2021": OWASP_2021_INSTRUCTIONS,
 }
 
 
@@ -372,14 +480,9 @@ def get_framework_block(frameworks: list[str] | None) -> str:
     """
     if not frameworks:
         return ""
-    ids = [f.lower().strip() for f in frameworks if f and f.strip()]
+    ids = [found.key for f in frameworks if f and (found := get_framework(f.strip()))]
     if not ids:
         return ""
-    for fid in ids:
-        if fid not in FRAMEWORK_INSTRUCTIONS:
-            raise ValueError(
-                f"Unknown framework: {fid!r}. Valid options: {list_frameworks()}"
-            )
 
     if len(ids) == 1:
         header = (
