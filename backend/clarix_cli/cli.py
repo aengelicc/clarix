@@ -649,7 +649,7 @@ def _run_audit(args: argparse.Namespace) -> int:
     if args.output:
         Path(args.output).write_bytes(file)
     else:
-        print(file.decode())
+        _write(file.decode(), None)
     return EXIT_OK
 
 

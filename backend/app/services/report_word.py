@@ -84,15 +84,10 @@ class _Writer:
         borders.append(_element("top", val="single", sz=4, space=4, color=LINE[1:]))
         properties = self.styles["Finding"].element.get_or_add_pPr()
         properties.insert_element_before(borders, "w:shd", "w:tabs", "w:suppressAutoHyphens", "w:spacing", "w:ind", "w:jc", "w:outlineLvl")
-        # Without this, Word opens the file in the mode of an old version, which places tables differently.
-        compat = _element("compat")
-        compat.append(_element("compatSetting", name="compatibilityMode", uri="http://schemas.microsoft.com/office/word", val=15))
-        settings = self.doc.settings.element
-        if (old := settings.find(qn("w:compat"))) is not None:
-            old.addprevious(compat)
-            settings.remove(old)
-        else:
-            settings.append(compat)
+        # python-docx starts from a file in the mode of Word 2010, which places tables differently from later versions.
+        for setting in self.doc.settings.element.iter(qn("w:compatSetting")):
+            if setting.get(qn("w:name")) == "compatibilityMode":
+                setting.set(qn("w:val"), "15")
         self._footer(section)
 
     def _style(self, name: str, size: float, color: str, *, bold: bool = False, before: float = 0, after: float = 0, line: float = 1.0,
