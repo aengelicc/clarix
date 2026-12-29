@@ -235,6 +235,27 @@ def _entries(issues: Iterable[Issue]) -> list[list[Issue]]:
     return list(groups.values())
 
 
+def _with_advice(issues: Sequence[Issue], full: Iterable[Issue]) -> list[Issue]:
+    """The same findings with the advice and second AI look from the full reports, which the history does not keep.
+
+    Several findings in a file can have the same words. When it is not clear which one is meant, only what they all say is used.
+    """
+    def key(i: Issue) -> tuple:
+        return path_of(i), i.rule_id, i.category, i.description
+
+    alike: dict[tuple, list[Issue]] = defaultdict(list)
+    for i in full:
+        alike[key(i)].append(i)
+    out = []
+    for issue in issues:
+        same = alike.get(key(issue), [])
+        same = [i for i in same if (i.line, i.severity) == (issue.line, issue.severity)] or same
+        known = {name: getattr(same[0], name) for name in ("recommendation", "second_look")
+                 if same and all(getattr(i, name) == getattr(same[0], name) for i in same)}
+        out.append(issue.model_copy(update=known))
+    return out
+
+
 def _places(issues: Sequence[Issue], limit: int | None = None) -> str:
     lines: dict[str, list[str]] = {}
     for i in issues[:limit]:
@@ -311,10 +332,9 @@ class _Report:
         # Of the open findings in this scan, those that the project counts.
         self.counted, self.critical = len(self.open), sum(i.severity.value == "critical" for i in self.open)
         if project:
-            # The history keeps no advice, so take that from the comparison.
-            advice = {(path_of(f.issue), f.issue.description): f.issue for f in self.unconfirmed}
-            self.unconfirmed = [f.model_copy(update={"issue": advice.get((path_of(f.issue), f.issue.description), f.issue)})
-                                for f in self._pick(project.earlier)]
+            earlier = self._pick(project.earlier)
+            advised = _with_advice([f.issue for f in earlier], [f.issue for f in self.unconfirmed])
+            self.unconfirmed = [f.model_copy(update={"issue": issue}) for f, issue in zip(earlier, advised, strict=True)]
             self.fixed = self._pick(project.fixed)
             self.new = {id(i) for n, i in enumerate(every) if n in project.new}
             ids = {id(i) for n, i in enumerate(every) if n in project.open}

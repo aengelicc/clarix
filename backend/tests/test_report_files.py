@@ -27,8 +27,9 @@ from app.core.models import (
     WebRoute,
 )
 from app.services import report_content as rc
-from app.services.compare import compare
+from app.services.compare import ComparedFinding, compare
 from app.services.frameworks import build_checklist, to_scan
+from app.services.lifetime import ProjectState
 from app.services.report_charts import Part, bars, score, stacked, whole
 from app.services.report_files import write_report
 from clarix_cli.cli import main
@@ -179,6 +180,24 @@ def test_findings_not_confirmed_as_fixed_count_as_open():
     assert new_ones == ["app/new.py:3"]
     since = next(b for b in document.blocks if isinstance(b, rc.Picture) and b.title.startswith("Since the scan"))
     assert since.chart.description == "Fixed: 0, New: 1, Still open: 1, Not confirmed as fixed: 1"
+
+
+def test_earlier_findings_keep_the_severity_and_line_of_the_history():
+    def alike(severity, line, advice="", **more):
+        return _issue(severity, file="app/old.py", line=line, description="Input is not checked.", recommendation=advice, **more)
+
+    old = _report(alike("medium", 5, "Advice for line 5."), alike("critical", 90, "Advice for line 90.", verdict="confirmed"))
+    new = _report()
+    kept = [alike("medium", 5), alike("critical", 90), alike("low", 40)]  # the last one is on a line that no report has
+    state = ProjectState(open=set(), new=set(), earlier=[ComparedFinding(issue=i) for i in kept], fixed=[], all_fixed=[])
+    document = rc.build_document(new, compare(old, new), detail="all", project=state)
+    assert "The whole project has 3 open findings, 1 of them critical" in _text(document)
+    found = {b.place: (b.severity, b.tags[0], dict(b.extra).get("Fix")) for b in document.blocks if isinstance(b, rc.Finding)}
+    assert found == {
+        "app/old.py:5": ("medium", "Unconfirmed AI finding", "Advice for line 5."),
+        "app/old.py:90": ("critical", "AI finding, a second AI look agrees", "Advice for line 90."),
+        "app/old.py:40": ("low", "Unconfirmed AI finding", None),
+    }
 
 
 def test_charts_stay_inside_their_width():
