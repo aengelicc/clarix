@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # downloads the vulnerability databases and looks them up locally instead.
     osv_offline: bool = False
 
+    # Once a day, when the app is open, look for newer editions of the compliance
+    # frameworks, rules and scanners. Reads public pages, changes nothing and
+    # sends nothing about your projects. See app/services/updates.py.
+    update_check: bool = True
+
     # Comma-separated hosts that load tests may be sent to. List only systems that
     # you own. When unset, people on this machine may test this machine only.
     load_test_hosts: str | None = None

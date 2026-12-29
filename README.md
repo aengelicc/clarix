@@ -255,6 +255,7 @@ If the scan uses AI, Clarix first shows the estimated cost and lets you set a sp
 | `GET /api/scans/{id}/resume` | Whether resuming uses AI, and what it would cost |
 | `GET /api/scans/{id}/ai-review` | How many application files the AI has read, and what the rest would cost with each model |
 | `POST /api/scans/{id}/ai-review` | Review the rest; send `llm_provider` and optionally `llm_model`, `llm_deep_model`, `max_cost_usd` and `api_key` |
+| `GET /api/updates` | The last check for newer frameworks, rules and scanners; `POST /api/updates/check` looks now |
 | `GET /api/frameworks` | The compliance frameworks, their editions and what is coming |
 | `GET /api/scans/{id}/plan` | Fix plan; `?framework=pci` narrows it, and `/plan.md` is the text version |
 | `POST /api/scans/{id}/plan` | Write the steps with AI; send `framework`, `llm_provider` and `api_key` |
@@ -320,6 +321,10 @@ clarix rules --scanner owasp
 # List the compliance frameworks, and also check an older edition
 clarix frameworks
 clarix scan ./src --framework owasp-2021
+
+# Look for newer frameworks, rules and scanners
+clarix frameworks --check
+clarix scanners --check
 ```
 
 | | |
@@ -403,6 +408,7 @@ All backend config lives in `backend/.env`:
 | `SCANNERS`           | `all`                      | External scanners to run: `all`, `none`, or a list such as `bandit,gitleaks` |
 | `SCANNER_TIMEOUT_SECONDS` | `900`                 | Longest that one external scanner may run |
 | `OSV_OFFLINE`        | `false`                    | Look dependencies up in a downloaded copy of the OSV databases, so that package names are not sent to api.osv.dev |
+| `UPDATE_CHECK`       | `true`                     | Look once a day for newer frameworks, rules and scanners while the app is open |
 | `AI_CONCURRENCY`     | `4`                        | Files sent to the AI at the same time. Lower it if you hit rate limits |
 | `CROSS_FILE_CONTEXT_ENABLED` | `true`             | Send the start of imported files, the access checks of routes and the lines that call a file along with it |
 | `CROSS_FILE_CONTEXT_MAX_TOKENS` | `2000`          | Most tokens of imported code for each file |
@@ -506,6 +512,24 @@ These were the current editions on 2026-12-29. `clarix frameworks` shows the sou
 - **Reports keep their edition.** A report from an earlier version of Clarix still opens with the names and controls it was made with. A comparison says when the two scans used different editions.
 - **Controls that Clarix cannot check** are shown as `not_checked`, with the reason. No findings for a control does not prove that it is met.
 - **A new edition** is a new file in `backend/app/data/frameworks/`, with its controls and which problem belongs to which control. The older file stays with `"current": false`, so older reports keep working.
+
+### Is there something newer?
+
+**Manage security rules** shows whether there are newer frameworks, rules and scanners. The app looks once a day while it is open, and the start page says when there is something. `clarix frameworks --check` and `clarix scanners --check` look right away, and exit with 1 when something is newer.
+
+It only looks. Editions, rules and scanners change when you update Clarix or a scanner, never by themselves and never during a scan. A new edition of a framework is more than a download: its controls, and often new checks, have to be added to Clarix first. Until then, the check tells you that it exists.
+
+| What | Where it looks |
+|---|---|
+| Rules and framework files | The list of changes of the newest Clarix on GitHub |
+| HIPAA | New rules and proposals for 45 CFR 164 in the US Federal Register |
+| PCI DSS, CIS Controls, OWASP | The edition that is named on the publisher's page |
+| GDPR, SOC 2 | Not possible, because there is no list that a program can read. It shows the day a person last compared them |
+| Scanners | PyPI, npm and GitHub: the newest version, next to yours and the one that Clarix is tested with |
+
+A page that cannot be read, or that no longer names an edition, is shown as not checked, never as up to date. Without a network everything else works as before. The requests say nothing about your projects. `UPDATE_CHECK=false` stops the daily look.
+
+When you change a rule or a framework file, add a version to `backend/app/data/changes.json`. A test fails until you do, and says which digest to enter.
 
 ### Checks for applications that use AI
 

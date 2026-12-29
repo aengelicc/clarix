@@ -6,6 +6,8 @@ import InputForm from './components/InputForm';
 import ScanList from './components/ScanList';
 import Dashboard from './components/Dashboard';
 import RulesManager from './components/RulesManager';
+import Updates from './components/Updates';
+import { useUpdates } from './hooks/useUpdates';
 import History from './components/History';
 import ProjectList from './components/ProjectList';
 
@@ -54,6 +56,7 @@ function App() {
   });
   const resumeScan = (scan, options) => resume(scan.id, { ...keysFor(scan), ...options });
   const openScan = report && scans.find((s) => s.id === report.scanId);
+  const updates = useUpdates();
   const [showRules, setShowRules] = useState(false);
   const [historyOf, setHistoryOf] = useState(null); // a project id
 
@@ -65,6 +68,7 @@ function App() {
         {showRules ? (
           <div>
             <button onClick={() => setShowRules(false)} className="btn-secondary mb-6 text-sm">← Back</button>
+            <Updates {...updates} />
             <RulesManager />
           </div>
         ) : !report && historyOf ? (
@@ -98,6 +102,12 @@ function App() {
               <button onClick={() => setShowRules(true)} className="text-xs text-slate-400 hover:text-slate-600 underline">
                 Manage security rules
               </button>
+              {updates.newer.length > 0 && (
+                <p className="mt-2 text-xs text-amber-800">
+                  Something newer is available for: {updates.newer.map((c) => c.name).join(', ')}.{' '}
+                  <button onClick={() => setShowRules(true)} className="underline">See what</button>
+                </p>
+              )}
             </div>
 
             {error && (

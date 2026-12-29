@@ -9,6 +9,7 @@
  "refs": "§164",
  "source": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C",
  "checked": "2026-12-29",
+ "watch": {"url": "https://www.federalregister.gov/api/v1/documents.json?conditions[cfr][title]=45&conditions[cfr][part]=164&conditions[type][]=RULE&conditions[type][]=PRORULE&conditions[publication_date][gte]={checked}&fields[]=title&fields[]=type&fields[]=publication_date"},
  "upcoming": "A stricter rule was proposed on 2025-01-06. It is not final. The government's agenda says July 2027, which is not binding.",
  "disclaimer": "It does not replace the risk analysis that the Security Rule requires.",
  "controls": [

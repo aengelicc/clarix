@@ -67,7 +67,7 @@ RUN chmod +x /usr/local/bin/clarix-docker
 
 # Scans, reports and AI replies. Mount a volume here to keep them.
 RUN mkdir /data && chown clarix:clarix /data && chmod 700 /data
-ENV DATA_DIR=/data OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/data/osv
+ENV CLARIX_IN_DOCKER=1 DATA_DIR=/data OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/data/osv
 
 USER clarix
 

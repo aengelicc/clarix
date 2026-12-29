@@ -50,6 +50,7 @@ class Framework:
     upcoming: str = ""  # an edition that is announced but not in force
     ai_only: bool = False  # only for applications that use an AI model
     replaces: Mapping[str, str] = field(default_factory=dict)
+    watch: Mapping[str, str] = field(default_factory=dict)  # how app/services/updates.py looks for a newer edition
 
     @property
     def key(self) -> str:
